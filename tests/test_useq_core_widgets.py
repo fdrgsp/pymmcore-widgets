@@ -576,7 +576,7 @@ def test_af_axes_kept_after_run_with_unchecked_positions(
     with qtbot.waitSignal(global_mmcore.mda.events.sequenceFinished):
         wdg.execute_mda(None)
 
-    qtbot.waitUntil(wdg.save_info.isEnabled, timeout=2000)
+    qtbot.waitUntil(wdg._settings_box.isEnabled, timeout=2000)
     assert not wdg.stage_positions.isEnabled()
     assert wdg.value().autofocus_plan.axes == ("t",)
     # also if the content of the unchecked tab is enabled in another way
@@ -608,7 +608,7 @@ def test_af_stays_disabled_after_run(
     with qtbot.waitSignal(mmc.mda.events.sequenceFinished):
         wdg.execute_mda(None)
 
-    qtbot.waitUntil(wdg.save_info.isEnabled, timeout=2000)
+    qtbot.waitUntil(wdg._settings_box.isEnabled, timeout=2000)
     assert not wdg.af_axis.isEnabled()
     assert not wdg.value().autofocus_plan
 
@@ -702,13 +702,19 @@ def test_saving_tab(qtbot: QtBot) -> None:
     qtbot.addWidget(wdg)
     tabs, save_info = wdg.tab_wdg, wdg.save_info
 
+    # the tab's checkbox is the only one
+    assert not save_info.isCheckable()
+    assert not save_info.title()
+
     assert not tabs.isChecked(save_info)
+    assert not save_info.isEnabled()
     save_info.setChecked(True)
     assert tabs.isChecked(save_info)
+    assert save_info.isEnabled()
+    assert save_info.value()["should_save"]
     tabs.setChecked(save_info, False)
     assert not save_info.isChecked()
-    # its fields are disabled by the group box itself, not by the tab
-    assert save_info.isEnabled()
+    assert not save_info.isEnabled()
 
 
 def test_editors_locked_during_run(qtbot: QtBot, global_mmcore: CMMCorePlus) -> None:
@@ -719,6 +725,7 @@ def test_editors_locked_during_run(qtbot: QtBot, global_mmcore: CMMCorePlus) -> 
     wdg.show()
     seq = useq.MDASequence(channels=["DAPI"], time_plan={"interval": 0.1, "loops": 50})
     wdg.setValue(seq)
+    wdg.save_info.setChecked(True)
     editors = (wdg.channels, wdg.time_plan, wdg.save_info, wdg.af_axis)
     btns = wdg.control_btns
 

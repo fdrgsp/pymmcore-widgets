@@ -125,3 +125,22 @@ def test_extension_case_insensitive(
     wdg.save_name.editingFinished.emit()
     assert wdg._writer_combo.currentText() == writer
     assert wdg.save_name.text() == expected
+
+
+def test_save_widget_hidden_header(qtbot: QtBot) -> None:
+    wdg = SaveGroupBox()
+    qtbot.addWidget(wdg)
+    wdg.setChecked(True)
+
+    wdg.setHeaderVisible(False)
+    assert not wdg.isCheckable()
+    assert not wdg.title()
+    assert wdg.isChecked()
+    with qtbot.waitSignal(wdg.toggled):
+        wdg.setChecked(False)
+    assert not wdg.value()["should_save"]
+
+    wdg.setHeaderVisible(True)
+    assert wdg.isCheckable()
+    assert wdg.title() == "Save Acquisition"
+    assert not wdg.isChecked()

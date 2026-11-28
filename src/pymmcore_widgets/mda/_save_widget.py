@@ -84,6 +84,9 @@ class SaveGroupBox(QGroupBox):
         self, title: str = "Save Acquisition", parent: QWidget | None = None
     ) -> None:
         super().__init__(title, parent)
+        self._title = title
+        # whether it is checked, while its header is hidden (see setHeaderVisible)
+        self._checked = False
         self.setCheckable(True)
         self.setChecked(False)
 
@@ -117,6 +120,30 @@ class SaveGroupBox(QGroupBox):
         self.toggled.connect(self.valueChanged)
         self.save_dir.textChanged.connect(self.valueChanged)
         self.save_name.textChanged.connect(self.valueChanged)
+
+    def setHeaderVisible(self, visible: bool) -> None:
+        """Show the title and its checkbox, or hide them, e.g. in a tab that has one.
+
+        Hidden, `isChecked`, `setChecked` and `toggled` work the same, but the
+        fields are no longer disabled when it is unchecked: its container does it.
+        """
+        checked = self.isChecked()
+        self.setTitle(self._title if visible else "")
+        self.setCheckable(visible)
+        self.setFixedHeight(self.minimumSizeHint().height())
+        self._checked = checked
+        if visible:
+            super().setChecked(checked)
+
+    def isChecked(self) -> bool:
+        return bool(super().isChecked()) if self.isCheckable() else self._checked
+
+    def setChecked(self, checked: bool) -> None:
+        if self.isCheckable():
+            super().setChecked(checked)
+        elif checked != self._checked:
+            self._checked = checked
+            self.toggled.emit(checked)
 
     def currentPath(self) -> Path:
         """Return the current save destination as a Path object."""

@@ -92,20 +92,12 @@ class CoreMDATabs(MDATabs):
             wdg.setEnabled(enable and checked)
 
     def add_saving(self, save_info: SaveGroupBox) -> None:
-        """Add the Saving tab after the others, its checkbox in step with `save_info`.
-
-        Like the Autofocus tab, it does not enable `save_info`, which disables its
-        own fields when unchecked.
-        """
+        """Add the Saving tab after the others, its checkbox switching `save_info`."""
         self._save_info = save_info
+        save_info.setHeaderVisible(False)
         save_info.setFlat(True)
         self._add_tab(
-            save_info,
-            "Saving",
-            "saving",
-            checked=save_info.isChecked(),
-            card=True,
-            enables=False,
+            save_info, "Saving", "saving", checked=save_info.isChecked(), card=True
         )
         self.tabChecked.connect(self._on_saving_tab_checked)
         save_info.toggled.connect(lambda checked: self.setChecked(save_info, checked))
