@@ -2022,3 +2022,15 @@ def test_grid_mode_pages_reserve_their_current_size_after_a_style_change(
     field.setMinimumHeight(0)
     QApplication.sendEvent(wdg._stack, QEvent(QEvent.Type.StyleChange))
     assert wdg._stack.sizeHint().height() == before
+
+
+def test_z_mark_and_move_buttons_line_up(
+    qtbot: QtBot, global_mmcore: CMMCorePlus
+) -> None:
+    wdg = CoreConnectedZPlanWidget(global_mmcore)
+    qtbot.addWidget(wdg)
+    wdg.setMode("top_bottom")
+    wdg.show()
+    qtbot.waitExposed(wdg)
+    assert wdg.top_btn.mark.width() == wdg.bottom_btn.mark.width()
+    assert wdg.top_btn.visit.x() == wdg.bottom_btn.visit.x()

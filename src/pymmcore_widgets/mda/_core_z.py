@@ -68,6 +68,11 @@ class CoreConnectedZPlanWidget(ZPlanWidget):
         height = max(self.top_btn.sizeHint().height(), self.top.sizeHint().height())
         for row in (ROW_FIRST_BOUND, ROW_SECOND_BOUND):
             self._grid_layout.setRowMinimumHeight(row, height)
+        # and the Mark buttons one width, so that the Move buttons line up
+        marks = (self.top_btn.mark, self.bottom_btn.mark)
+        width = max(mark.sizeHint().width() for mark in marks)
+        for mark in marks:
+            mark.setMinimumWidth(width)
         super()._sync_visual_height()
 
     def _mark_bottom(self) -> None:
