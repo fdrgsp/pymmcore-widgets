@@ -24,7 +24,7 @@ ICONS_MARK = {
 class MarkVisit(QWidget):
     """A Mark and a Move button for the top or the bottom of a Z stack.
 
-    They are the grid editor's bound buttons, at the right edge like them.
+    They are the grid editor's bound buttons, right after the field like them.
     """
 
     def __init__(self, mark_top: bool = True, parent: QWidget | None = None):
@@ -36,9 +36,9 @@ class MarkVisit(QWidget):
         layout = QHBoxLayout(self)
         layout.setSpacing(4)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addStretch()
         layout.addWidget(self.mark)
         layout.addWidget(self.visit)
+        layout.addStretch()
 
 
 class CoreConnectedZPlanWidget(ZPlanWidget):
