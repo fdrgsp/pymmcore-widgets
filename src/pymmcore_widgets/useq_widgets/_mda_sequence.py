@@ -150,17 +150,12 @@ class MDATabs(CheckableTabWidget):
         margin = self._PAGE_MARGIN
         page_layout.setContentsMargins(margin, margin, margin, margin)
         if card:
-            # the card is as tall as its content, at the top of the page
-            content = QWidget()
-            content_layout = QVBoxLayout(content)
-            content_layout.setContentsMargins(0, 0, 0, 0)
-            content_layout.addWidget(_wrap_in_card(widget))
-            content_layout.addStretch()
+            # the card fills the page, its content at the top
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
             scroll.setFrameShape(QFrame.Shape.NoFrame)
             scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-            scroll.setWidget(content)
+            scroll.setWidget(_wrap_in_card(widget, stretch=True))
             page_layout.addWidget(scroll)
         else:
             page_layout.addWidget(widget)

@@ -50,12 +50,14 @@ class _CardFrame(QFrame):
         painter.drawRoundedRect(rect, 6, 6)
 
 
-def _wrap_in_card(widget: QWidget) -> _CardFrame:
-    """Return a card holding `widget`."""
+def _wrap_in_card(widget: QWidget, *, stretch: bool = False) -> _CardFrame:
+    """Return a card holding `widget`, at its top with `stretch`."""
     card = _CardFrame()
     layout = QVBoxLayout(card)
     layout.setContentsMargins(5, 5, 5, 5)
     layout.addWidget(widget)
+    if stretch:
+        layout.addStretch()
     return card
 
 

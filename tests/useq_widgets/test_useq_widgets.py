@@ -978,3 +978,18 @@ def test_wheel_does_not_change_z_fields(qtbot: QtBot) -> None:
     )
     QApplication.sendEvent(wdg.step, event)
     assert wdg.step.value() == step
+
+
+def test_cards_fill_their_tab(qtbot: QtBot) -> None:
+    wdg = MDASequenceWidget()
+    qtbot.addWidget(wdg)
+    wdg.resize(600, 800)
+    wdg.show()
+    for editor in (wdg.z_plan, wdg.grid_plan, wdg.af_axis):
+        wdg.tab_wdg.setCurrentWidget(editor)
+        qtbot.waitExposed(editor)
+        card = editor.parentWidget()
+        viewport = card.parentWidget()
+        assert card.height() == viewport.height()
+        # the editor stays at the top of its card
+        assert editor.height() < card.height()
