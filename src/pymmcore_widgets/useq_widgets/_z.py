@@ -14,7 +14,6 @@ from qtpy.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QLabel,
-    QPushButton,
     QRadioButton,
     QSizePolicy,
     QSpinBox,
@@ -224,12 +223,6 @@ class ZPlanWidget(QWidget):
 
         # #################### Other Widgets ####################
 
-        self._use_suggested_btn = QPushButton()
-        self._use_suggested_btn.setIcon(QIconifyIcon("mdi:arrow-left-thick"))
-        self._use_suggested_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._use_suggested_btn.clicked.connect(self.useSuggestedStep)
-        self._use_suggested_btn.hide()
-
         self._range_readout = QLabel()
         self._viz = ZStackViz()
 
@@ -258,13 +251,12 @@ class ZPlanWidget(QWidget):
         self._step_label = self._form_label("Step size")
         grid.addWidget(self._step_label, ROW_STEPS, 0)
         grid.addWidget(self.step, ROW_STEPS, 1)
-        step_extras = QHBoxLayout()
-        step_extras.setSpacing(10)
-        step_extras.addWidget(self._use_suggested_btn)
-        step_extras.addWidget(QLabel("Slices"))
-        step_extras.addWidget(self.steps)
-        step_extras.addStretch()
-        grid.addLayout(step_extras, ROW_STEPS, 2)
+        slices = QHBoxLayout()
+        slices.setSpacing(10)
+        slices.addWidget(QLabel("Slices"))
+        slices.addWidget(self.steps)
+        slices.addStretch()
+        grid.addLayout(slices, ROW_STEPS, 2)
 
         grid.addWidget(self._form_label("Direction"), ROW_DIRECTION, 0)
         grid.addWidget(self._direction, ROW_DIRECTION, 1)
@@ -294,16 +286,11 @@ class ZPlanWidget(QWidget):
             label.setFixedWidth(label_width)
         # the fields take any spare width, so they fill the box
         grid.setColumnStretch(1, 1)
-        # The last column keeps room for what may appear in it (the suggested
-        # step, and a range up to 999.999 µm), so the box does not resize.
-        suggested_width = (
-            step_extras.sizeHint().width()
-            + self._use_suggested_btn.sizeHint().width()
-            + step_extras.spacing()
-        )
+        # The last column keeps room for a range up to 999.999 µm, so the box
+        # does not resize as it changes.
         readout_metrics = self._range_readout.fontMetrics()
         readout_width = readout_metrics.horizontalAdvance(f"Range: 999.999 {UM}")
-        grid.setColumnMinimumWidth(2, max(suggested_width, readout_width))
+        grid.setColumnMinimumWidth(2, max(slices.sizeHint().width(), readout_width))
         # surplus height goes below the rows, not between them
         grid.setRowStretch(ROW_SECOND_BOUND + 1, 1)
 
@@ -415,14 +402,8 @@ class ZPlanWidget(QWidget):
         return self._mode
 
     def setSuggestedStep(self, value: float | None) -> None:
-        """Set the suggested z step size and update the button text."""
+        """Set the suggested z step size, which `useSuggestedStep` applies."""
         self._suggested = value
-        if value:
-            self._use_suggested_btn.setText(f"{value} {UM}")
-            self._use_suggested_btn.show()
-        else:
-            self._use_suggested_btn.setText("")
-            self._use_suggested_btn.hide()
 
     def suggestedStep(self) -> float | None:
         """Return suggested z step size."""
