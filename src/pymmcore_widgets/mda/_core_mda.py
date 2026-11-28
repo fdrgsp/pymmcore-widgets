@@ -87,9 +87,13 @@ class CoreMDATabs(MDATabs):
             cbox.setEnabled(enable)
         # disable tabs contents (the content of an unchecked tab stays disabled).
         # Not the pages: a disabled page would keep its editor disabled once checked
-        for wdg in self._page_for:
-            checked = wdg in self._self_enabled or self.isChecked(wdg) is not False
-            wdg.setEnabled(enable and checked)
+        for _, attr in self._AXES:
+            wdg = getattr(self, attr)
+            wdg.setEnabled(enable and self.isChecked(wdg) is not False)
+        for wdg in self._self_enabled:
+            wdg.setEnabled(enable)
+        if (save_info := getattr(self, "_save_info", None)) is not None:
+            save_info.setEnabled(enable and save_info.isChecked())
 
     def add_saving(self, save_info: SaveGroupBox) -> None:
         """Add the Saving tab after the others, its checkbox switching `save_info`."""
@@ -132,7 +136,7 @@ class MDAWidget(MDASequenceWidget):
         # create a couple core-connected variants of the tab widgets
         self._mmc = mmcore or CMMCorePlus.instance()
 
-        super().__init__(parent=parent, tab_widget=CoreMDATabs(None, self._mmc))
+        super().__init__(parent=parent, tab_widget=self._create_tab_widget())
 
         self.save_info = SaveGroupBox(parent=self)
         self.save_info.valueChanged.connect(self.valueChanged)
@@ -158,6 +162,10 @@ class MDAWidget(MDASequenceWidget):
         self._mmc.events.propertyChanged.connect(self._on_property_changed)
 
         self.destroyed.connect(self._disconnect)
+
+    def _create_tab_widget(self) -> CoreMDATabs:
+        """Create the container of the axis editors, e.g. tabs."""
+        return CoreMDATabs(None, self._mmc)
 
     # ----------- Override type hints in superclass -----------
 

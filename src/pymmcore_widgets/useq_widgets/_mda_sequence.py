@@ -106,22 +106,28 @@ class MDATabs(CheckableTabWidget):
         # the editors not enabled by their tab's checkbox (see `_add_tab`)
         self._self_enabled: set[QWidget] = set()
         super().__init__(parent)
-        self.setTabBar(_AxisTabBar(self))
-        self.setDocumentMode(True)
         self.tabChecked.connect(self._on_tab_checked)
 
         self.create_subwidgets()
-
-        for title, attr in self._AXES:
-            card = attr in ("grid_plan", "z_plan")
-            self._add_tab(getattr(self, attr), title, attr, card=card)
-        self.setCurrentWidget(self.channels)
+        self._build_tabs()
 
         # we only show the DO_STACK and ACQUIRE_EVERY columns when the
         # corresponding tab is checked
         ch_table = self.channels.table()
         ch_table.hideColumn(ch_table.indexOf(self.channels.DO_STACK))
         ch_table.hideColumn(ch_table.indexOf(self.channels.ACQUIRE_EVERY))
+
+    def _build_tabs(self) -> None:
+        """Add a tab for each axis, and select Channels.
+
+        A subclass may lay the axis editors out otherwise.
+        """
+        self.setTabBar(_AxisTabBar(self))
+        self.setDocumentMode(True)
+        for title, attr in self._AXES:
+            card = attr in ("grid_plan", "z_plan")
+            self._add_tab(getattr(self, attr), title, attr, card=card)
+        self.setCurrentWidget(self.channels)
 
     def _add_tab(
         self,

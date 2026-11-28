@@ -15,6 +15,7 @@
   ],
   "mda_widgets": [
     "MDAWidget",
+    "CollapsibleMDAWidget",
     "ChannelTable",
     "PositionTable",
     "TimePlanWidget",

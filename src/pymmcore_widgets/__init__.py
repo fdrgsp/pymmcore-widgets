@@ -17,6 +17,7 @@ __all__ = [
     "ChannelGroupWidget",
     "ChannelTable",
     "ChannelWidget",
+    "CollapsibleMDAWidget",
     "ConfigGroupsEditor",
     "ConfigGroupsTree",
     "ConfigWizard",
@@ -77,7 +78,7 @@ from .control import (
 from .device_properties import PropertiesWidget, PropertyBrowser, PropertyWidget
 from .hcs import HCSWizard
 from .hcwizard import ConfigWizard
-from .mda import MDAWidget
+from .mda import CollapsibleMDAWidget, MDAWidget
 from .useq_widgets import (
     ChannelTable,
     GridPlanWidget,
