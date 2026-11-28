@@ -2034,3 +2034,13 @@ def test_z_mark_and_move_buttons_line_up(
     qtbot.waitExposed(wdg)
     assert wdg.top_btn.mark.width() == wdg.bottom_btn.mark.width()
     assert wdg.top_btn.visit.x() == wdg.bottom_btn.visit.x()
+
+
+def test_xy_bounds_corner_rows(qtbot: QtBot, global_mmcore: CMMCorePlus) -> None:
+    """Opposite corners first: they are enough to mark the region."""
+    wdg = CoreXYBoundsControl(core=global_mmcore, compact_layout=True)
+    qtbot.addWidget(wdg)
+    labels = [label for label, *_ in wdg._compact_field_labels]
+    wdg._corner_mode.setChecked(True)
+    texts = [label.text() for label in labels]
+    assert texts == ["Top L", "Bottom R", "Top R", "Bottom L"]
