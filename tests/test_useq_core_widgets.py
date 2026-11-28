@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 from unittest.mock import Mock, patch
@@ -34,9 +35,9 @@ from pymmcore_widgets.useq_widgets._mda_sequence import (
 )
 from pymmcore_widgets.useq_widgets._positions import (
     AF_PER_POS_TOOLTIP,
-    MDAButton,
     _MDAPopup,
 )
+from tests._utils import click_cell
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -107,8 +108,8 @@ def test_core_connected_position_wdg(qtbot: QtBot, qapp) -> None:
     wdg._mmc.waitForSystem()
     xyidx = pos_table.table().indexOf(pos_table._xy_btn_col)
     z_idx = pos_table.table().indexOf(pos_table._z_btn_col)
-    pos_table.table().cellWidget(0, xyidx).click()
-    pos_table.table().cellWidget(0, z_idx).click()
+    click_cell(qtbot, pos_table.table(), 0, xyidx)
+    click_cell(qtbot, pos_table.table(), 0, z_idx)
 
     p0 = pos_table.value()[0]
     assert round(p0.x) == 11
@@ -331,10 +332,9 @@ def test_position_table_connected_popup(qtbot: QtBot):
     pos_table = wdg.stage_positions
     assert isinstance(pos_table, CoreConnectedPositionTable)
     seq_col = pos_table.table().indexOf(pos_table.SEQ)
-    btn = pos_table.table().cellWidget(0, seq_col)
 
     def handle_dialog():
-        popup = btn.findChild(_MDAPopup)
+        popup = pos_table.findChild(_MDAPopup)
         mda = popup.mda_tabs
         assert isinstance(mda.z_plan, CoreConnectedZPlanWidget)
         assert isinstance(mda.grid_plan, CoreConnectedGridPlanWidget)
@@ -343,7 +343,7 @@ def test_position_table_connected_popup(qtbot: QtBot):
     QTimer.singleShot(100, handle_dialog)
 
     with qtbot.waitSignal(wdg.valueChanged):
-        btn.seq_btn.click()
+        click_cell(qtbot, pos_table.table(), 0, seq_col, button=0)
 
 
 def test_core_position_table_checkboxes_toggled(qtbot: QtBot):
@@ -961,8 +961,8 @@ def test_core_mda_with_hcs_enable_disable(
     assert not table.isColumnHidden(sub_seq_btn_col)
     # name_col_checkbox can be checked
     for row in range(table.rowCount()):
-        item = table.item(row, name_col)
-        assert item.flags() & Qt.ItemFlag.ItemIsUserCheckable
+        index = table.model().index(row, name_col)
+        assert index.flags() & Qt.ItemFlag.ItemIsUserCheckable
     # all toolbar actions enabled
     assert all(action.isEnabled() for action in wdg.stage_positions.toolBar().actions())
     # include_z checkbox enabled
@@ -989,8 +989,8 @@ def test_core_mda_with_hcs_enable_disable(
     assert table.isColumnHidden(sub_seq_btn_col)
     # name_col_checkbox cannot be checked
     for row in range(table.rowCount()):
-        item = table.item(row, name_col)
-        assert not (item.flags() & Qt.ItemFlag.ItemIsUserCheckable)
+        index = table.model().index(row, name_col)
+        assert not (index.flags() & Qt.ItemFlag.ItemIsUserCheckable)
     # all toolbar actions disabled but the move stage checkbox
     assert all(
         not action.isEnabled() for action in wdg.stage_positions.toolBar().actions()[1:]
@@ -1251,7 +1251,10 @@ def test_position_fov_update_keeps_rows(
     )
     pos_table.include_z.setChecked(False)
     table = pos_table.table()
-    table.item(1, table.indexOf(pos_table.NAME)).setCheckState(Qt.CheckState.Unchecked)
+    index = table.model().index(1, table.indexOf(pos_table.NAME))
+    table.model().setData(
+        index, Qt.CheckState.Unchecked, Qt.ItemDataRole.CheckStateRole
+    )
     assert len(pos_table.value()) == 2
     # useq caches the sizes of a sequence
     assert pos_table.value()[1].sequence.sizes["g"] == 4
@@ -1380,13 +1383,11 @@ def test_sub_wdg_channel_tab(qtbot: QtBot, global_mmcore: CMMCorePlus) -> None:
     # Get the sequence button from the position table
     pos_table = wdg.stage_positions.table()
     seq_col_idx = pos_table.indexOf(wdg.stage_positions.SEQ)
-    btn = pos_table.cellWidget(0, seq_col_idx)
-    btn = cast("MDAButton", btn)
 
     # Click the button to open the _MDAPopup dialog
     def handle_dialog():
         # Find the popup dialog
-        popup = btn.findChild(_MDAPopup)
+        popup = pos_table.findChild(_MDAPopup)
         assert popup is not None, "MDA popup dialog should be created"
 
         # Access the channel tab (should be CoreConnectedChannelTable)
@@ -1442,7 +1443,7 @@ def test_sub_wdg_channel_tab(qtbot: QtBot, global_mmcore: CMMCorePlus) -> None:
     QTimer.singleShot(100, handle_dialog)
 
     # Click the button (this will open the dialog)
-    btn.seq_btn.click()
+    click_cell(qtbot, pos_table, 0, seq_col_idx, button=0)
 
 
 @pytest.mark.parametrize("writer", [OME_ZARR, OME_TIFF])
@@ -2044,3 +2045,56 @@ def test_xy_bounds_corner_rows(qtbot: QtBot, global_mmcore: CMMCorePlus) -> None
     wdg._corner_mode.setChecked(True)
     texts = [label.text() for label in labels]
     assert texts == ["Top L", "Bottom R", "Top R", "Bottom L"]
+
+
+def test_core_mda_hcs_import_is_fast_and_has_no_cell_widgets(
+    qtbot: QtBot, global_mmcore: CMMCorePlus
+) -> None:
+    wdg = CoreConnectedPositionTable(mmcore=global_mmcore)
+    qtbot.addWidget(wdg)
+    wdg.show()
+    plan = useq.WellPlatePlan(
+        plate=useq.WellPlate.from_str("96-well"),
+        a1_center_xy=(0, 0),
+        selected_wells=(
+            tuple(r for r in range(8) for _ in range(12)),
+            tuple(c for _ in range(8) for c in range(12)),
+        ),
+        well_points_plan=useq.GridRowsColumns(
+            rows=15, columns=7, fov_width=10, fov_height=10
+        ),
+    )
+    assert len(plan) > 10_000
+    assert wdg._hcs  # create the wizard: the import syncs it, but it is not timed
+
+    start = time.perf_counter()
+    wdg.setValue(plan)
+    QApplication.processEvents()
+    # generous: a widget per cell took seconds for a quarter of these positions
+    assert time.perf_counter() - start < 2
+    table = wdg.table()
+    assert table.rowCount() == len(plan)
+    assert not table.viewport().findChildren(QWidget)
+
+
+def test_core_position_table_moves_stage_only_from_name(
+    qtbot: QtBot, global_mmcore: CMMCorePlus
+) -> None:
+    wdg = CoreConnectedPositionTable(mmcore=global_mmcore)
+    qtbot.addWidget(wdg)
+    wdg.resize(900, 400)
+    wdg.show()
+    wdg.setValue([useq.Position(x=100, y=200, z=1), useq.Position(x=300, y=400, z=2)])
+    wdg.move_to_selection.setChecked(True)
+    table = wdg.table()
+
+    with patch.object(global_mmcore, "setXYPosition") as move:
+        # a click on a coordinate edits it, and does not move the stage
+        click_cell(qtbot, table, 1, table.indexOf(wdg.X))
+        assert table.indexWidget(table.model().index(1, table.indexOf(wdg.X)))
+        # nor does one on a button setting it from the stage
+        click_cell(qtbot, table, 0, table.indexOf(wdg._z_btn_col), button=0)
+        move.assert_not_called()
+        # a click on a Name does
+        click_cell(qtbot, table, 0, table.indexOf(wdg.NAME))
+        move.assert_called_once_with(100, 200)

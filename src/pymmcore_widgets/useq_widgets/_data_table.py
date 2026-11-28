@@ -28,6 +28,8 @@ if TYPE_CHECKING:
     ValueWidget = type[QCheckBox | QSpinBox | QDoubleSpinBox | QComboBox]
     from PyQt6.QtGui import QAction
 
+    from ._record_model import RecordTableView
+
     Record = dict[str, Any]
 else:
     from qtpy.QtGui import QAction
@@ -221,7 +223,7 @@ class DataTableWidget(QWidget):
 
         # -------- table --------
 
-        self._table = DataTable(rows, self)
+        self._table = self._create_table(rows)
         self._table.valueChanged.connect(self.valueChanged)
 
         # -------- actions (for toolbar below) --------
@@ -285,7 +287,7 @@ class DataTableWidget(QWidget):
     # ################ Public methods ####################
 
     def table(self) -> DataTable:
-        return self._table
+        return cast("DataTable", self._table)
 
     def toolBar(self) -> QToolBar:
         return self._toolbar
@@ -300,6 +302,10 @@ class DataTableWidget(QWidget):
             self._table.setValue(value)
 
     # #################### Private methods ####################
+
+    def _create_table(self, rows: int) -> DataTable | RecordTableView:
+        """Create the table, e.g. a `RecordTableView` for many rows."""
+        return DataTable(rows, self)
 
     def _add_row(self) -> None:
         """Add a new to the end of the table."""

@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 from contextlib import suppress
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from pymmcore_plus import CMMCorePlus
 from pymmcore_plus._logger import logger
 from pymmcore_plus._util import retry
 from qtpy.QtCore import QEvent, QObject, Qt, Slot
+from qtpy.QtGui import QCursor
 from qtpy.QtWidgets import (
+    QApplication,
     QCheckBox,
     QMessageBox,
     QPushButton,
@@ -29,6 +31,8 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from useq import Position
+
+    from pymmcore_widgets.useq_widgets._positions import PositionTableModel
 
 UPDATE_POSITIONS = "Update Positions List"
 ADD_POSITIONS = "Add to Positions List"
@@ -101,12 +105,14 @@ class CoreConnectedPositionTable(PositionTable):
         table.addColumn(self._xy_btn_col, table.indexOf(self.X))
         table.addColumn(self._z_btn_col, table.indexOf(self.Z) + 1)
         table.addColumn(self._af_btn_col, table.indexOf(self.AF) + 1)
+        # an absolute grid plan sets X/Y, so the stage cannot
+        cast("PositionTableModel", table.model()).xy_keys.add(self._xy_btn_col.key)
 
         # add move_to_selection to toolbar and link up callback
         toolbar = self.toolBar()
         action0 = next(x for x in toolbar.children() if isinstance(x, QWidgetAction))
         toolbar.insertWidget(action0, self.move_to_selection)
-        table.itemSelectionChanged.connect(self._on_selection_change)
+        table.selectionModel().selectionChanged.connect(self._on_selection_change)
 
         # connect
         self._mmc.events.systemConfigurationLoaded.connect(self._on_sys_config_loaded)
@@ -132,7 +138,13 @@ class CoreConnectedPositionTable(PositionTable):
 
     def setValue(self, value: Sequence[Position]) -> None:  # type: ignore [override]
         """Set the value of the positions table."""
-        super().setValue(value)
+        if isinstance(value, WellPlatePlan):
+            # display-only: the plate positions need no validation
+            name, x, y = self.NAME.key, self.X.key, self.Y.key
+            records = [{name: p.name, x: p.x, y: p.y} for p in value]
+            self._set_records(records, include_z=False, use_af=False)
+        else:
+            super().setValue(value)
         self._update_z_enablement()
         self._update_autofocus_enablement()
         if isinstance(value, WellPlatePlan):
@@ -244,45 +256,21 @@ class CoreConnectedPositionTable(PositionTable):
         for action in self.toolBar().actions()[1:]:
             action.setEnabled(state)
 
-        self._enable_table_items(state)
+        # read-only, but a row can still be selected to move the stage to it
+        table.model().setReadOnly(not state)
         # connect/disconnect the double click event and rename the button
         if state:
             self._rename_hcs_position_button(ADD_POSITIONS)
             with suppress(RuntimeError):
-                self.table().cellDoubleClicked.disconnect(self._show_pos_editing_dialog)
+                table.doubleClicked.disconnect(self._show_pos_editing_dialog)
         else:
             self._rename_hcs_position_button(UPDATE_POSITIONS)
             # using UniqueConnection to avoid multiple connections
             # but catching the TypeError if the connection is already made
             with suppress(TypeError, RuntimeError):
-                self.table().cellDoubleClicked.connect(
+                table.doubleClicked.connect(
                     self._show_pos_editing_dialog, Qt.ConnectionType.UniqueConnection
                 )
-
-    def _enable_table_items(self, state: bool) -> None:
-        """Enable or disable the table items depending on the use of the HCS wizard."""
-        table = self.table()
-        name_col = table.indexOf(self.NAME)
-        x_col = table.indexOf(self.X)
-        y_col = table.indexOf(self.Y)
-        with signals_blocked(table):
-            for row in range(table.rowCount()):
-                table.cellWidget(row, x_col).setEnabled(state)
-                table.cellWidget(row, y_col).setEnabled(state)
-                # enable/disable the name cells
-                name_item = table.item(row, name_col)
-                flags = name_item.flags() | Qt.ItemFlag.ItemIsEnabled
-                if state:
-                    flags |= (
-                        Qt.ItemFlag.ItemIsEditable | Qt.ItemFlag.ItemIsUserCheckable
-                    )
-                else:
-                    # keep the name column enabled but NOT editable. We do not disable
-                    # to keep available the "Move Stage to Selected Point" option
-                    flags &= ~(
-                        Qt.ItemFlag.ItemIsEditable | Qt.ItemFlag.ItemIsUserCheckable
-                    )
-                name_item.setFlags(flags)
 
     @Slot()
     def _on_sys_config_loaded(self) -> None:
@@ -390,11 +378,19 @@ class CoreConnectedPositionTable(PositionTable):
     def _on_selection_change(self) -> None:
         if not self.move_to_selection.isChecked():
             return
+        # A click on a value (but a Name) edits it rather than moving the stage.
+        # While a mouse button is held, the cursor is still over the cell pressed.
+        table = self.table()
+        if QApplication.mouseButtons():
+            idx = table.indexAt(table.viewport().mapFromGlobal(QCursor.pos()))
+            editable = idx.flags() & Qt.ItemFlag.ItemIsEditable
+            if editable and idx.column() != table.indexOf(self.NAME):
+                return
 
         if not self._mmc.getXYStageDevice() and not self._mmc.getFocusDevice():
             return
 
-        selected_rows: set[int] = {i.row() for i in self.table().selectedItems()}
+        selected_rows = {i.row() for i in table.selectionModel().selectedIndexes()}
 
         if len(selected_rows) == 1:
             row = next(iter(selected_rows))
@@ -464,15 +460,6 @@ class CoreConnectedPositionTable(PositionTable):
 
         if z_dev := self._mmc.getFocusDevice():
             self._mmc.waitForDevice(z_dev)
-
-    def _set_row_xy_enabled(self, row: int, enabled: bool, tip: str = "") -> None:
-        """Enable/disable the XY columns and button for a specific row."""
-        super()._set_row_xy_enabled(row, enabled, tip)
-        table = self.table()
-        xy_btn_col = table.indexOf(self._xy_btn_col)
-        if xy_btn := table.cellWidget(row, xy_btn_col):
-            xy_btn.setEnabled(enabled)
-            xy_btn.setToolTip(tip)
 
     def _on_include_z_toggled(self, checked: bool) -> None:
         z_btn_col = self.table().indexOf(self._z_btn_col)

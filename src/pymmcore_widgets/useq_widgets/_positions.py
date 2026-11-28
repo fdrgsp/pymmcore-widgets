@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 import useq
-from qtpy.QtCore import Signal
+from qtpy.QtCore import QModelIndex, QPersistentModelIndex, QRect, Qt, Signal
 from qtpy.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -15,7 +15,6 @@ from qtpy.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
     QPushButton,
-    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -24,15 +23,23 @@ from superqt.utils import signals_blocked
 
 from pymmcore_widgets._util import use_combo_row_height
 
-from ._column_info import FloatColumn, TextColumn, WdgGetSet, WidgetColumn
+from ._column_info import ColumnInfo, FloatColumn, TextColumn
 from ._data_table import DataTableWidget
+from ._record_model import ColumnDelegate, RecordTableModel, RecordTableView, _column
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from typing import Any
+
+    from ._record_model import Button, Index, Record
 
 OK_CANCEL = QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
 NULL_SEQUENCE = useq.MDASequence()
 MAX = 9999999
+CLEAR_BTN_SPACING = 4
+CLEAR_BTN_WIDTH = 24
+SUB_SEQ_GRID_TOOLTIP = "X/Y defined by the absolute grid in the sub-sequence."
+GLOBAL_GRID_TOOLTIP = "X/Y defined by the global absolute grid plan."
 AF_PER_POS_TOOLTIP = (
     "If checked, the user can set a different Hardware Autofocus Offset for each "
     "Position in the table."
@@ -94,72 +101,96 @@ class _MDAPopup(QDialog):
         layout.addWidget(self._btns)
 
 
-class MDAButton(QWidget):
-    valueChanged = Signal()
-    _value: useq.MDASequence | None
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.seq_btn = QPushButton()
-        self.seq_btn.setSizePolicy(
-            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred
-        )
-        self.seq_btn.clicked.connect(self._on_click)
-        self.seq_btn.setIcon(QIconifyIcon("mdi:axis"))
-
-        self.clear_btn = QPushButton()
-        self.clear_btn.setIcon(QIconifyIcon("mdi:close-circle", color="red"))
-        self.clear_btn.setFixedWidth(20)
-        self.clear_btn.hide()
-        self.clear_btn.clicked.connect(lambda: self.setValue(None))
-
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(4, 0, 4, 0)
-        layout.setSpacing(4)
-        layout.addWidget(self.seq_btn)
-        layout.addWidget(self.clear_btn)
-
-        self.setValue(None)
-
-    def _on_click(self) -> None:
-        dialog = _MDAPopup(self._value, self)
-        if dialog.exec():
-            self.setValue(dialog.mda_tabs.value())
-
-    def value(self) -> useq.MDASequence | None:
-        return self._value
-
-    def setValue(self, value: useq.MDASequence | dict | None) -> None:
-        if isinstance(value, dict):
-            value = useq.MDASequence(**value)
-        elif value and not isinstance(value, useq.MDASequence):  # pragma: no cover
-            raise TypeError(f"Expected useq.MDASequence, got {type(value)}")
-        old_val, self._value = getattr(self, "_value", None), value
-        if old_val != value:
-            # if sub-sequence is equal to the null sequence (useq.MDASequence())
-            # treat it as None
-            if value and value != NULL_SEQUENCE:
-                self.seq_btn.setIcon(QIconifyIcon("mdi:axis-arrow", color="green"))
-                self.clear_btn.show()
-            else:
-                self.seq_btn.setIcon(QIconifyIcon("mdi:axis"))
-                self.clear_btn.hide()
-            self.valueChanged.emit()
-
-
-_MDAButton = WdgGetSet(
-    MDAButton,
-    MDAButton.value,
-    MDAButton.setValue,
-    lambda w, cb: w.valueChanged.connect(cb),
-)
-
-
 @dataclass(frozen=True)
-class SubSeqColumn(WidgetColumn):
-    """Column for editing a `useq.MDASequence`."""
+class SubSeqColumn(ColumnInfo):
+    """Column of a position's sub-sequence, edited in a pop-up."""
 
-    data_type: WdgGetSet = _MDAButton
+    data_type: type = useq.MDASequence
+
+
+def _has_sub_sequence(seq: useq.MDASequence | None) -> bool:
+    # an empty sub-sequence (useq.MDASequence()) is treated as none
+    return bool(seq and seq != NULL_SEQUENCE)
+
+
+class PositionTableModel(RecordTableModel):
+    """The positions: an absolute grid plan, of a row or global, sets X/Y."""
+
+    def __init__(self, columns: Sequence[ColumnInfo], rows: int = 0) -> None:
+        super().__init__(columns, rows)
+        self._xy_locked = False
+        # the columns that an absolute grid plan disables
+        self.xy_keys = {PositionTable.X.key, PositionTable.Y.key}
+
+    def setXYLocked(self, locked: bool) -> None:
+        """Disable X/Y in every row, as a global absolute grid plan sets them."""
+        self._xy_locked = locked
+        self._all_changed()
+
+    def data(self, index: Index, role: int = Qt.ItemDataRole.DisplayRole) -> Any:
+        if role == Qt.ItemDataRole.ToolTipRole and (tip := self._xy_tooltip(index)):
+            return tip
+        return super().data(index, role)
+
+    def flags(self, index: Index) -> Qt.ItemFlag:
+        flags = super().flags(index)
+        if self._xy_tooltip(index):
+            flags &= ~Qt.ItemFlag.ItemIsEnabled
+        return flags
+
+    def _xy_tooltip(self, index: Index) -> str:
+        """Return why a grid plan sets the X/Y at `index`, or `""`."""
+        if self._columns[index.column()].key not in self.xy_keys:
+            return ""
+        if _seq_has_absolute_grid(self._rows[index.row()].get(PositionTable.SEQ.key)):
+            return SUB_SEQ_GRID_TOOLTIP
+        return GLOBAL_GRID_TOOLTIP if self._xy_locked else ""
+
+
+class PositionDelegate(ColumnDelegate):
+    """Also paint the sub-sequence column: a button and, once set, a clear one."""
+
+    # the row whose sub-sequence button was clicked
+    editRequested = Signal(int)
+
+    def __init__(self, view: RecordTableView) -> None:
+        super().__init__(view)
+        self._icons = (
+            QIconifyIcon("mdi:axis"),
+            QIconifyIcon("mdi:axis-arrow", color="green"),
+            QIconifyIcon("mdi:close-circle", color="red"),
+        )
+
+    def fixedWidth(self, column: ColumnInfo) -> int | None:
+        if not isinstance(column, SubSeqColumn):
+            return super().fixedWidth(column)
+        # widen for the clear button only while some row shows it
+        model = self._view.model()
+        rows = range(model.rowCount())
+        if any(_has_sub_sequence(model.value(row, column)) for row in rows):
+            return self._view.buttonWidth() + CLEAR_BTN_SPACING + CLEAR_BTN_WIDTH
+        return self._view.buttonWidth()
+
+    def buttons(self, index: QModelIndex, rect: QRect) -> list[Button]:
+        if not isinstance(_column(index), SubSeqColumn):
+            return super().buttons(index, rect)
+        # the grid line takes a pixel from each cell, as from a ButtonColumn's
+        width = self._view.buttonWidth() - int(self._view.showGrid())
+        edit = QRect(rect.x(), rect.y(), width, rect.height())
+        empty, configured, clear_icon = self._icons
+        if not _has_sub_sequence(index.data(Qt.ItemDataRole.EditRole)):
+            return [(edit, empty)]
+        x = edit.right() + 1 + CLEAR_BTN_SPACING
+        clear = QRect(x, rect.y(), CLEAR_BTN_WIDTH, rect.height())
+        return [(edit, configured), (clear, clear_icon)]
+
+    def buttonClicked(self, index: QModelIndex, button: int) -> None:
+        if not isinstance(_column(index), SubSeqColumn):
+            super().buttonClicked(index, button)
+        elif button:
+            index.model().setData(index, None)
+        else:
+            self.editRequested.emit(index.row())
 
 
 class PositionTable(DataTableWidget):
@@ -175,15 +206,7 @@ class PositionTable(DataTableWidget):
     def __init__(self, rows: int = 0, parent: QWidget | None = None):
         super().__init__(rows, parent)
         use_combo_row_height(self._table)
-
-        # track whether a global absolute grid disables all x/y
-        self._global_xy_disabled = False
-
-        # when a sub-sequence changes, update x/y enabled state for that row
-        if model := self.table().model():
-            model.rowsInserted.connect(self._on_table_rows_inserted)
-            if (rows := self.table().rowCount()) > 0:
-                self._on_table_rows_inserted(None, 0, rows - 1)
+        self.delegate().editRequested.connect(self.editSubSequence)
 
         self.include_z = QCheckBox("Include Z")
         self.include_z.setChecked(True)
@@ -211,6 +234,13 @@ class PositionTable(DataTableWidget):
         layout.addLayout(self._btn_row)
 
     # ------------------------- Public API -------------------------
+
+    def table(self) -> RecordTableView:
+        return cast("RecordTableView", self._table)
+
+    def delegate(self) -> PositionDelegate:
+        """Return the delegate that paints the table's buttons."""
+        return cast("PositionDelegate", self._table.itemDelegate())
 
     def value(
         self, exclude_unchecked: bool = True, exclude_hidden_cols: bool = True
@@ -314,12 +344,18 @@ class PositionTable(DataTableWidget):
 
                 _use_af = True
 
-            _values.append({**v.model_dump(exclude_unset=True), **_af})
+            # the sub-sequence as is: model_dump would make it a dict
+            seq = v.sequence
+            _values.append({**v.model_dump(exclude_unset=True), **_af, "sequence": seq})
+        self._set_records(_values, _include_z, _use_af)
 
-        super().setValue(_values)
-        with signals_blocked(self):
-            self.include_z.setChecked(_include_z)
-            self.af_per_position.setChecked(_use_af)
+    def editSubSequence(self, row: int) -> None:
+        """Edit the sub-sequence of the position at `row` in a pop-up."""
+        table = self.table()
+        index = QPersistentModelIndex(table.model().index(row, table.indexOf(self.SEQ)))
+        dialog = _MDAPopup(index.data(Qt.ItemDataRole.EditRole), table)
+        if dialog.exec() and index.isValid():
+            table.model().setData(index, dialog.mda_tabs.value())
 
     def save(self, file: str | Path | None = None) -> None:
         """Save the current positions to a JSON file."""
@@ -362,63 +398,21 @@ class PositionTable(DataTableWidget):
 
     def setXYEnabled(self, enabled: bool) -> None:
         """Disable or enable X/Y columns for all rows (e.g. global absolute grid)."""
-        self._global_xy_disabled = not enabled
-        table = self.table()
-        seq_col = table.indexOf(self.SEQ)
-        tip = "X/Y defined by the global absolute grid plan." if not enabled else ""
-        for row in range(table.rowCount()):
-            # skip rows that have their own absolute sub-sequence grid
-            if enabled:
-                wdg = table.cellWidget(row, seq_col)
-                if isinstance(wdg, MDAButton) and _seq_has_absolute_grid(wdg.value()):
-                    continue
-            self._set_row_xy_enabled(row, enabled, tip)
-
-    # ------------------- sub-sequence grid helpers -------------------
-
-    def _on_table_rows_inserted(self, parent: object, start: int, end: int) -> None:
-        """Connect MDAButton.valueChanged for newly inserted rows."""
-        table = self.table()
-        seq_col = table.indexOf(self.SEQ)
-        tip = "X/Y defined by the global absolute grid plan."
-        for row in range(start, end + 1):
-            wdg = table.cellWidget(row, seq_col)
-            if isinstance(wdg, MDAButton):
-                wdg.valueChanged.connect(self._on_sub_seq_changed)
-            # apply global disable to newly added rows
-            if self._global_xy_disabled:
-                self._set_row_xy_enabled(row, False, tip)
-
-    def _on_sub_seq_changed(self) -> None:
-        """Disable x/y for the row if its sub-sequence has an absolute grid."""
-        btn = self.sender()
-        if not isinstance(btn, MDAButton):
-            return
-        table = self.table()
-        seq_col = table.indexOf(self.SEQ)
-        for row in range(table.rowCount()):
-            if table.cellWidget(row, seq_col) is btn:
-                has_abs = _seq_has_absolute_grid(btn.value())
-                # global disable takes precedence
-                if self._global_xy_disabled and not has_abs:
-                    return
-                tip = (
-                    "X/Y defined by the absolute grid in the sub-sequence."
-                    if has_abs
-                    else ""
-                )
-                self._set_row_xy_enabled(row, not has_abs, tip)
-                break
-
-    def _set_row_xy_enabled(self, row: int, enabled: bool, tip: str = "") -> None:
-        """Enable/disable x/y widgets for a single row."""
-        table = self.table()
-        for col_info in (self.X, self.Y):
-            if wdg := table.cellWidget(row, table.indexOf(col_info)):
-                wdg.setEnabled(enabled)
-                wdg.setToolTip(tip)
+        cast("PositionTableModel", self.table().model()).setXYLocked(not enabled)
 
     # ------------------------- Private API -------------------------
+
+    def _create_table(self, rows: int) -> RecordTableView:
+        model = PositionTableModel(self.COLUMNS, rows)
+        return RecordTableView(model, self, PositionDelegate)
+
+    def _set_records(
+        self, records: Sequence[Record], include_z: bool, use_af: bool
+    ) -> None:
+        super().setValue(records)
+        with signals_blocked(self):
+            self.include_z.setChecked(include_z)
+            self.af_per_position.setChecked(use_af)
 
     def _on_include_z_toggled(self, checked: bool) -> None:
         z_col = self.table().indexOf(self.Z)

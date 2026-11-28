@@ -3,13 +3,15 @@ from __future__ import annotations
 import enum
 from datetime import timedelta
 from typing import TYPE_CHECKING
+from unittest.mock import Mock
 
 import pint
 import pytest
 import useq
-from qtpy.QtCore import QPoint, QPointF, Qt, QTimer
+from qtpy.QtCore import QModelIndex, QPoint, QPointF, Qt, QTimer
 from qtpy.QtGui import QColor, QFont, QPalette, QWheelEvent
 from qtpy.QtWidgets import QApplication, QComboBox, QLabel, QWidget
+from tests._utils import click_cell
 
 import pymmcore_widgets
 from pymmcore_widgets.useq_widgets import (
@@ -27,10 +29,11 @@ from pymmcore_widgets.useq_widgets import (
 from pymmcore_widgets.useq_widgets._column_info import (
     FloatColumn,
     QTimeLineEdit,
+    TableDoubleSpinBox,
     TextColumn,
     parse_timedelta,
 )
-from pymmcore_widgets.useq_widgets._positions import MDAButton, QFileDialog, _MDAPopup
+from pymmcore_widgets.useq_widgets._positions import QFileDialog, _MDAPopup
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -281,10 +284,9 @@ def test_position_table(qtbot: QtBot):
 
     wdg.table().setRowCount(1)
     seq_col = wdg.table().indexOf(wdg.SEQ)
-    btn = wdg.table().cellWidget(0, seq_col)
 
     def handle_dialog():
-        popup = btn.findChild(_MDAPopup)
+        popup = wdg.findChild(_MDAPopup)
         mda = popup.mda_tabs
         mda.setChecked(mda.indexOf(mda.z_plan), True)
         mda.setChecked(mda.indexOf(mda.channels), True)
@@ -293,7 +295,7 @@ def test_position_table(qtbot: QtBot):
     QTimer.singleShot(100, handle_dialog)
 
     with qtbot.waitSignal(wdg.valueChanged):
-        btn.seq_btn.click()
+        click_cell(qtbot, wdg.table(), 0, seq_col, button=0)
 
     positions = wdg.value()
     assert positions[0].sequence is not None
@@ -311,10 +313,10 @@ def test_position_table_set_value(qtbot: QtBot) -> None:
 
     assert len(wdg.value()) == 1
     # make sure to not set any sub-sequence if the sub-sequence is not None but empty
-    seq_btn_idx = wdg.table().indexOf(wdg.SEQ)
-    mda_btn = wdg.table().cellWidget(0, seq_btn_idx)
-    assert isinstance(mda_btn, MDAButton)
-    assert mda_btn.clear_btn.isHidden()
+    table = wdg.table()
+    index = table.model().index(0, table.indexOf(wdg.SEQ))
+    # the sub-sequence button only: no clear button
+    assert len(wdg.delegate().buttons(index, table.visualRect(index))) == 1
 
     pos = useq.Position(
         x=1,
@@ -324,9 +326,8 @@ def test_position_table_set_value(qtbot: QtBot) -> None:
     )
     wdg.setValue([pos])
 
-    mda_btn = wdg.table().cellWidget(0, seq_btn_idx)
-    assert isinstance(mda_btn, MDAButton)
-    assert mda_btn.clear_btn.isVisible()
+    index = table.model().index(0, table.indexOf(wdg.SEQ))
+    assert len(wdg.delegate().buttons(index, table.visualRect(index))) == 2
 
 
 def test_position_load_save(
@@ -989,3 +990,65 @@ def test_cards_fill_their_tab(qtbot: QtBot) -> None:
         assert card.height() == viewport.height()
         # the editor stays at the top of its card
         assert editor.height() < card.height()
+
+
+def _xy_indexes(wdg: PositionTable, row: int = 0) -> tuple[QModelIndex, QModelIndex]:
+    table = wdg.table()
+    index = table.model().index
+    return index(row, table.indexOf(wdg.X)), index(row, table.indexOf(wdg.Y))
+
+
+def test_position_table_edits_through_delegate(qtbot: QtBot) -> None:
+    wdg = PositionTable()
+    qtbot.addWidget(wdg)
+    wdg.show()
+    wdg.setValue([useq.Position(x=1.234, y=2, z=3)])
+    table = wdg.table()
+    x, _ = _xy_indexes(wdg)
+    # no cell widgets: an editor exists only while a cell is edited
+    assert not table.viewport().findChildren(TableDoubleSpinBox)
+    changed = Mock()
+    wdg.valueChanged.connect(changed)
+
+    # one click edits a coordinate, as its spin box did
+    click_cell(qtbot, table, 0, x.column())
+    editor = table.indexWidget(x)
+    assert isinstance(editor, TableDoubleSpinBox)
+    # closing the editor unchanged keeps the value, not rounded to its decimals
+    qtbot.keyClick(editor, Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda: table.indexWidget(x) is None)
+    assert wdg.value()[0].x == 1.234
+    changed.assert_not_called()
+
+    click_cell(qtbot, table, 0, x.column())
+    editor = table.indexWidget(x)
+    editor.lineEdit().setText("5.5")  # typed: keyboard tracking is off
+    qtbot.keyClick(editor, Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda: table.indexWidget(x) is None)
+    assert wdg.value()[0].x == 5.5
+    changed.assert_called_once()
+
+
+def test_position_table_xy_locked_by_absolute_grids(qtbot: QtBot) -> None:
+    wdg = PositionTable()
+    qtbot.addWidget(wdg)
+    grid = useq.GridFromEdges(top=0, bottom=10, left=0, right=10, fov_width=5)
+    sub_seq = useq.MDASequence(grid_plan=grid)
+    wdg.setValue([useq.Position(x=1, y=2), useq.Position(sequence=sub_seq)])
+    model = wdg.table().model()
+
+    def xy_enabled(row: int) -> bool:
+        return all(
+            bool(i.flags() & Qt.ItemFlag.ItemIsEnabled) for i in _xy_indexes(wdg, row)
+        )
+
+    # a sub-sequence's absolute grid sets the X/Y of its row only
+    assert xy_enabled(0)
+    assert not xy_enabled(1)
+    assert model.data(_xy_indexes(wdg, 1)[0], Qt.ItemDataRole.ToolTipRole)
+    # a global one, of every row
+    wdg.setXYEnabled(False)
+    assert not xy_enabled(0)
+    wdg.setXYEnabled(True)
+    assert xy_enabled(0)
+    assert not xy_enabled(1)
