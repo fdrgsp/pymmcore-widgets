@@ -7,6 +7,7 @@ import useq
 from pymmcore_widgets import CollapsibleMDAWidget, MDAWidget
 from pymmcore_widgets.mda._collapsible_mda import CollapsibleCoreMDATabs
 from pymmcore_widgets.useq_widgets._mda_sequence import AF_DISABLED_TOOLTIP
+from pymmcore_widgets.useq_widgets._positions import _MDAPopup
 
 if TYPE_CHECKING:
     from pytestqt.qtbot import QtBot
@@ -246,3 +247,15 @@ def test_collapsible_table_editors_keep_min_height(qtbot: QtBot) -> None:
         table = editor.table()
         # tall enough for the header + a few rows
         assert table.minimumHeight() >= 3 * table.verticalHeader().defaultSectionSize()
+
+
+def test_collapsible_sub_sequence_popup(qtbot: QtBot) -> None:
+    """A position's sub-sequence is edited in tabs, without the positions."""
+    wdg = CollapsibleMDAWidget()
+    qtbot.addWidget(wdg)
+    popup = _MDAPopup(parent=wdg.stage_positions)
+    qtbot.addWidget(popup)
+    tabs = popup.mda_tabs
+    assert not isinstance(tabs, CollapsibleCoreMDATabs)
+    assert tabs.indexOf(tabs.stage_positions) == -1
+    assert tabs.indexOf(tabs.z_plan) >= 0

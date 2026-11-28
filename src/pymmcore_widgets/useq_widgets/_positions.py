@@ -45,17 +45,19 @@ class _MDAPopup(QDialog):
         value: useq.MDASequence | None = None,
         parent: QWidget | None = None,
     ) -> None:
+        from pymmcore_widgets.mda._core_mda import CoreMDATabs
+
         from ._mda_sequence import MDATabs
 
         super().__init__(parent)
 
-        # make the same type of MDA tab widget that
-        # we are currently inside of (if possible)
-        tab_type = MDATabs
+        # make the same type of MDA tab widget that we are currently inside of (if
+        # possible): tabs, even inside a container presenting them otherwise
+        tab_type: type[MDATabs] = MDATabs
         wdg = self.parent()
         while wdg is not None:
             if isinstance(wdg, MDATabs):
-                tab_type = type(wdg)
+                tab_type = CoreMDATabs if isinstance(wdg, CoreMDATabs) else type(wdg)
                 break
             wdg = wdg.parent()
 
