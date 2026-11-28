@@ -94,9 +94,9 @@ BOUND_LABELS: dict[str, str] = {
 # bound its Mark/Move buttons act on in Edges and in Corners mode
 _COMPACT_ROWS = (
     ("top", "top", "top_left"),
-    ("bottom", "bottom", "bottom_left"),
+    ("bottom", "bottom", "bottom_right"),
     ("left", "left", "top_right"),
-    ("right", "right", "bottom_right"),
+    ("right", "right", "bottom_left"),
 )
 
 
@@ -192,8 +192,8 @@ class XYBoundsControl(QWidget):
         """Lay out each bound's field with its Mark and Move buttons side by side.
 
         Edges/Corners picks what the four rows' buttons act on: each row's edge
-        (Top, Bottom, Left, Right), or a corner (Top Left, Bottom Left, Top
-        Right, Bottom Right), marking or visiting two edges at once. Each row's
+        (Top, Bottom, Left, Right), or a corner (Top Left, Bottom Right, Top
+        Right, Bottom Left), marking or visiting two edges at once. Each row's
         label names whichever bound its buttons act on. Mark and Move are both
         always visible, as in the Z Stack's Top/Bottom rows.
         """

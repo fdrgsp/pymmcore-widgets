@@ -2195,9 +2195,9 @@ def test_grid_plan_fov_update(
     bounds._corner_mode.setChecked(True)
     assert [label.text() for label in labels] == [
         "Top L",
-        "Bottom L",
-        "Top R",
         "Bottom R",
+        "Top R",
+        "Bottom L",
     ]
     assert labels[0].toolTip() == "The top left corner."
     for name in ("top_left", "top_right", "bottom_left", "bottom_right"):
