@@ -492,36 +492,6 @@ class _MarkVisitButton(QPushButton):
         self.setToolTip(f"Move to the {self._label} bound.")
 
 
-class MarkVisit(QWidget):
-    """A Mark button and a Move button, e.g. for the top of a Z stack."""
-
-    def __init__(
-        self,
-        mark_glyph: str,
-        mark_text: str = "",
-        icon_size: int = ICON_SIZE,
-        parent: QWidget | None = None,
-    ):
-        super().__init__(parent)
-
-        mode = "top" if "top" in mark_text.lower() else "bottom"
-
-        self.mark = QPushButton(QIconifyIcon(mark_glyph), mark_text)
-        self.mark.setIconSize(QSize(icon_size, icon_size))
-        self.mark.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-
-        self.visit = QPushButton(QIconifyIcon(ICONS_GO[mode]), "")
-        self.visit.setIconSize(QSize(icon_size, icon_size))
-        self.visit.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.visit.setToolTip(f"Move to {mode}.")
-
-        layout = QHBoxLayout(self)
-        layout.setSpacing(4)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.mark)
-        layout.addWidget(self.visit)
-
-
 if __name__ == "__main__":
     app = QApplication(sys.argv)
     core = CMMCorePlus.instance()

@@ -1,8 +1,11 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
 from pymmcore_plus import CMMCorePlus
+from qtpy.QtCore import QSize, Qt
+from qtpy.QtWidgets import QHBoxLayout, QToolButton, QWidget
+from superqt.iconify import QIconifyIcon
 
 from pymmcore_widgets.useq_widgets._z import (
     ROW_FIRST_BOUND,
@@ -11,10 +14,41 @@ from pymmcore_widgets.useq_widgets._z import (
     ZPlanWidget,
 )
 
-from ._xy_bounds import MarkVisit
+from ._xy_bounds import ICONS_GO
 
-if TYPE_CHECKING:
-    from qtpy.QtWidgets import QWidget
+ICON_SIZE = 16
+ICONS_MARK = {
+    "top": "mingcute:arrow-to-up-fill",
+    "bottom": "mingcute:arrow-to-down-fill",
+}
+
+
+def _tool_button(glyph: str, tooltip: str) -> QToolButton:
+    button = QToolButton()
+    button.setIcon(QIconifyIcon(glyph))
+    button.setIconSize(QSize(ICON_SIZE, ICON_SIZE))
+    button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    button.setToolTip(tooltip)
+    # lay it out by its real size: some styles (e.g. macOS) report a smaller one
+    button.setAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect)
+    return button
+
+
+class MarkVisit(QWidget):
+    """A Mark and a Move button for the top or the bottom of a Z stack."""
+
+    def __init__(self, mark_top: bool = True, parent: QWidget | None = None):
+        super().__init__(parent)
+        side = "top" if mark_top else "bottom"
+        self.mark = _tool_button(ICONS_MARK[side], f"Mark {side}.")
+        self.visit = _tool_button(ICONS_GO[side], f"Move to {side}.")
+
+        layout = QHBoxLayout(self)
+        layout.setSpacing(5)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.mark)
+        layout.addWidget(self.visit)
+        layout.addStretch()
 
 
 class CoreConnectedZPlanWidget(ZPlanWidget):
@@ -34,12 +68,8 @@ class CoreConnectedZPlanWidget(ZPlanWidget):
     def __init__(
         self, mmcore: CMMCorePlus | None = None, parent: QWidget | None = None
     ) -> None:
-        self.bottom_btn = MarkVisit(
-            "mdi:arrow-collapse-down", mark_text="Mark Bottom", icon_size=16
-        )
-        self.top_btn = MarkVisit(
-            "mdi:arrow-collapse-up", mark_text="Mark Top", icon_size=16
-        )
+        self.bottom_btn = MarkVisit(mark_top=False)
+        self.top_btn = MarkVisit(mark_top=True)
 
         super().__init__(parent)
         self._mmc = mmcore or CMMCorePlus.instance()
@@ -68,11 +98,6 @@ class CoreConnectedZPlanWidget(ZPlanWidget):
         height = max(self.top_btn.sizeHint().height(), self.top.sizeHint().height())
         for row in (ROW_FIRST_BOUND, ROW_SECOND_BOUND):
             self._grid_layout.setRowMinimumHeight(row, height)
-        # and the Mark buttons one width, so that the Move buttons line up
-        marks = (self.top_btn.mark, self.bottom_btn.mark)
-        width = max(mark.sizeHint().width() for mark in marks)
-        for mark in marks:
-            mark.setMinimumWidth(width)
         super()._sync_visual_height()
 
     def _mark_bottom(self) -> None:
