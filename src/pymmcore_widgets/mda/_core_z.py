@@ -4,7 +4,7 @@ from typing import Literal
 
 from pymmcore_plus import CMMCorePlus
 from qtpy.QtCore import QSize, Qt
-from qtpy.QtWidgets import QHBoxLayout, QToolButton, QWidget
+from qtpy.QtWidgets import QHBoxLayout, QSizePolicy, QToolButton, QWidget
 from superqt.iconify import QIconifyIcon
 
 from pymmcore_widgets.useq_widgets._z import (
@@ -29,6 +29,8 @@ def _tool_button(glyph: str, tooltip: str) -> QToolButton:
     button.setIconSize(QSize(ICON_SIZE, ICON_SIZE))
     button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
     button.setToolTip(tooltip)
+    # the Mark and Move buttons share the width of the column
+    button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
     # lay it out by its real size: some styles (e.g. macOS) report a smaller one
     button.setAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect)
     return button
@@ -48,7 +50,6 @@ class MarkVisit(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.mark)
         layout.addWidget(self.visit)
-        layout.addStretch()
 
 
 class CoreConnectedZPlanWidget(ZPlanWidget):
