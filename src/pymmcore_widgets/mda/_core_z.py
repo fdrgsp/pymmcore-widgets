@@ -3,8 +3,7 @@ from __future__ import annotations
 from typing import Literal
 
 from pymmcore_plus import CMMCorePlus
-from qtpy.QtCore import QSize, Qt
-from qtpy.QtWidgets import QHBoxLayout, QSizePolicy, QToolButton, QWidget
+from qtpy.QtWidgets import QHBoxLayout, QWidget
 from superqt.iconify import QIconifyIcon
 
 from pymmcore_widgets.useq_widgets._z import (
@@ -14,40 +13,30 @@ from pymmcore_widgets.useq_widgets._z import (
     ZPlanWidget,
 )
 
-from ._xy_bounds import ICONS_GO
+from ._xy_bounds import ICONS_GO, _bound_button
 
-ICON_SIZE = 16
 ICONS_MARK = {
     "top": "mingcute:arrow-to-up-fill",
     "bottom": "mingcute:arrow-to-down-fill",
 }
 
 
-def _tool_button(glyph: str, tooltip: str) -> QToolButton:
-    button = QToolButton()
-    button.setIcon(QIconifyIcon(glyph))
-    button.setIconSize(QSize(ICON_SIZE, ICON_SIZE))
-    button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-    button.setToolTip(tooltip)
-    # the Mark and Move buttons share the width of the column
-    button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-    # lay it out by its real size: some styles (e.g. macOS) report a smaller one
-    button.setAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect)
-    return button
-
-
 class MarkVisit(QWidget):
-    """A Mark and a Move button for the top or the bottom of a Z stack."""
+    """A Mark and a Move button for the top or the bottom of a Z stack.
+
+    They are the grid editor's bound buttons, at the right edge like them.
+    """
 
     def __init__(self, mark_top: bool = True, parent: QWidget | None = None):
         super().__init__(parent)
         side = "top" if mark_top else "bottom"
-        self.mark = _tool_button(ICONS_MARK[side], f"Mark {side}.")
-        self.visit = _tool_button(ICONS_GO[side], f"Move to {side}.")
+        self.mark = _bound_button(QIconifyIcon(ICONS_MARK[side]), f"Mark {side}.")
+        self.visit = _bound_button(QIconifyIcon(ICONS_GO[side]), f"Move to {side}.")
 
         layout = QHBoxLayout(self)
-        layout.setSpacing(5)
+        layout.setSpacing(4)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.addStretch()
         layout.addWidget(self.mark)
         layout.addWidget(self.visit)
 
