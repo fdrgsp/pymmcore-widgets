@@ -157,9 +157,6 @@ class ZPlanWidget(QWidget):
         super().__init__(parent)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
-        # to store a "suggested" step size
-        self._suggested: float | None = None
-
         self._mode: Mode = Mode.TOP_BOTTOM
 
         # #################### Mode Buttons ####################
@@ -400,19 +397,6 @@ class ZPlanWidget(QWidget):
         One of "top_bottom", "range_around", or "above_below".
         """
         return self._mode
-
-    def setSuggestedStep(self, value: float | None) -> None:
-        """Set the suggested z step size, which `useSuggestedStep` applies."""
-        self._suggested = value
-
-    def suggestedStep(self) -> float | None:
-        """Return suggested z step size."""
-        return float(self._suggested) if self._suggested else None
-
-    def useSuggestedStep(self) -> None:
-        """Apply the suggested z step size to the step field."""
-        if self._suggested:
-            self.step.setValue(float(self._suggested))
 
     def value(self) -> useq.ZAboveBelow | useq.ZRangeAround | useq.ZTopBottom | None:
         """Return the current value of the widget as a [useq.ZPlan](https://pymmcore-plus.github.io/useq-schema/schema/axes/#z-plans).

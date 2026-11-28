@@ -432,10 +432,6 @@ def test_z_plan_widget(qtbot: QtBot) -> None:
     assert wdg._button_above_below.isChecked()
 
     assert wdg.step.value() == 1
-    wdg.setSuggestedStep(0.5)
-    assert wdg.suggestedStep() == 0.5
-    wdg.useSuggestedStep()
-    assert wdg.step.value() == 0.5
 
     assert wdg.isGoUp()
     wdg.setGoUp(False)
