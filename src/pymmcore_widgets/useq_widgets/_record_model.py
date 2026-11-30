@@ -276,7 +276,19 @@ class ColumnDelegate(QStyledItemDelegate):
 
     def fixedWidth(self, column: ColumnInfo) -> int | None:
         """Return the width of a column of buttons, or None for a stretching one."""
-        return self._view.buttonWidth() if isinstance(column, ButtonColumn) else None
+        if not isinstance(column, ButtonColumn):
+            return None
+        return self.buttonColumnWidth(column)
+
+    def buttonColumnWidth(self, column: ColumnInfo) -> int:
+        """Return the width of a column of one button, which also fits its header.
+
+        Not narrower than the header's minimum section size either, to which Qt
+        would widen the column, leaving the button short of the cell.
+        """
+        header = self._view.horizontalHeader()
+        hint = header.sectionSizeHint(self._view.indexOf(column))
+        return max(self._view.buttonWidth(), hint, header.minimumSectionSize())
 
     def buttons(self, index: QModelIndex, rect: QRect) -> list[Button]:
         """Return the buttons painted in the cell at `index`, which covers `rect`."""

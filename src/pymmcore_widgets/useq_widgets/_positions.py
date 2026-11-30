@@ -225,17 +225,18 @@ class PositionDelegate(ColumnDelegate):
         if not isinstance(column, SubSeqColumn):
             return super().fixedWidth(column)
         # widen for the clear button only while some row shows it
+        width = self.buttonColumnWidth(column)
         model = self._view.model()
         rows = range(model.rowCount())
         if any(_has_sub_sequence(model.value(row, column)) for row in rows):
-            return self._view.buttonWidth() + CLEAR_BTN_SPACING + CLEAR_BTN_WIDTH
-        return self._view.buttonWidth()
+            return width + CLEAR_BTN_SPACING + CLEAR_BTN_WIDTH
+        return width
 
     def buttons(self, index: QModelIndex, rect: QRect) -> list[Button]:
-        if not isinstance(_column(index), SubSeqColumn):
+        if not isinstance(column := _column(index), SubSeqColumn):
             return super().buttons(index, rect)
         # the grid line takes a pixel from each cell, as from a ButtonColumn's
-        width = self._view.buttonWidth() - int(self._view.showGrid())
+        width = self.buttonColumnWidth(column) - int(self._view.showGrid())
         grid = QRect(rect.x(), rect.y(), width, rect.height())
         empty, configured, clear_icon = self._icons
         if not _has_sub_sequence(index.data(Qt.ItemDataRole.EditRole)):

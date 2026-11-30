@@ -339,10 +339,10 @@ def test_mda_starts_empty_with_every_axis_off(
         assert not wdg.tab_wdg.isChecked(axis)
 
 
-def test_position_table_grid_button_matches_arrow_buttons(
+def test_position_table_grid_button_fills_its_column(
     qtbot: QtBot, global_mmcore: CMMCorePlus
 ) -> None:
-    """The Grid button is as small as the arrow buttons, with or without a plan."""
+    """The Grid button fills its column, which fits the "Grid" header."""
     wdg = CoreConnectedPositionTable(mmcore=global_mmcore)
     qtbot.addWidget(wdg)
     wdg.resize(900, 400)
@@ -354,36 +354,46 @@ def test_position_table_grid_button_matches_arrow_buttons(
     QApplication.processEvents()
 
     table = wdg.table()
+    header = table.horizontalHeader()
     seq_col = table.indexOf(wdg.SEQ)
     arrow_col = table.indexOf(wdg._xy_btn_col)
     delegate = wdg.delegate()
 
+    def _cell(row: int) -> QRect:
+        return table.visualRect(table.model().index(row, seq_col))
+
     def _buttons(row: int) -> list[QRect]:
         index = table.model().index(row, seq_col)
-        return [rect for rect, _ in delegate.buttons(index, table.visualRect(index))]
-
-    def _arrow() -> QRect:
-        return table.visualRect(table.model().index(0, arrow_col))
+        return [rect for rect, _ in delegate.buttons(index, _cell(row))]
 
     (no_plan,) = _buttons(0)
     with_plan, clear = _buttons(1)
-    for btn in (no_plan, with_plan):
-        assert btn.size() == _arrow().size()
+    assert no_plan.size() == with_plan.size()
+    assert (
+        no_plan.height() == table.visualRect(table.model().index(0, arrow_col)).height()
+    )
     # the clear button fits next to it, rather than being cut off by the cell
-    assert clear.right() <= table.visualRect(table.model().index(1, seq_col)).right()
+    assert clear.right() <= _cell(1).right()
 
-    # without a plan on any row, there is no space left of or right of the button
-    arrow_col_width = table.columnWidth(arrow_col)
+    # without a plan on any row, the button fills the cell, as wide as the header
     click_cell(qtbot, table, 1, seq_col, button=1)
     assert wdg.value()[1].sequence is None
-    assert table.columnWidth(seq_col) == arrow_col_width
-    assert _buttons(0)[0].size() == _arrow().size()
+    width = table.columnWidth(seq_col)
+    assert width >= header.sectionSizeHint(seq_col)
+    assert _buttons(0) == [_cell(0)]
 
     # setting a plan widens the column, and removing that row narrows it again
     table.setRowData(1, {wdg.SEQ.key: plan})
-    assert table.columnWidth(seq_col) > arrow_col_width
+    assert table.columnWidth(seq_col) > width
     table.removeRow(1)
-    assert table.columnWidth(seq_col) == arrow_col_width
+    assert table.columnWidth(seq_col) == width
+
+    # a header minimum section size wider than the button (Qt widens the column
+    # to it) still leaves no space beside the button
+    header.setMinimumSectionSize(width + 40)
+    table.setRowData(0, {wdg.SEQ.key: None})
+    assert table.columnWidth(seq_col) == width + 40
+    assert _buttons(0) == [_cell(0)]
 
 
 def test_position_table_arrows_follow_the_palette(
