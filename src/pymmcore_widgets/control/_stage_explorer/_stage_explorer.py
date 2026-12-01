@@ -44,7 +44,6 @@ from qtpy.QtWidgets import (
 )
 from superqt import QEnumComboBox, QIconifyIcon, QLabeledRangeSlider
 from useq import OrderMode
-from vispy.scene.visuals import Markers
 
 from pymmcore_widgets._util import (
     DEFAULT_OVERLAP,
@@ -56,7 +55,7 @@ from pymmcore_widgets.control._rois.roi_manager import GRAY, SceneROIManager
 
 from ._mda_positions import MAX_GRID_POINTS, positions_to_xy
 from ._overview import GUI_BATCH_ITEMS, GUI_BATCH_SECONDS, MAX_OVERVIEW_BYTES
-from ._stage_position_marker import StagePositionMarker
+from ._stage_position_marker import FovMarks, StagePositionMarker
 from ._stage_viewer import StageViewer
 
 if TYPE_CHECKING:
@@ -86,6 +85,14 @@ LOW_SYSTEM_MEMORY_FLOOR_MB = 512.0
 
 MDA_POSITION_COLOR = "#FFD600"
 MDA_POSITION_SIZE_PX = 7
+MDA_HIGHLIGHT_COLOR = "#FF00FF"
+MDA_HIGHLIGHT_SIZE_PX = 9
+# FOVs smaller than this on screen are drawn as dots instead of their outline
+MDA_OUTLINE_MIN_PX = 12
+# Corners of each FOV edge, in half widths/heights, for a "segments" Line.
+_FOV_EDGES = np.array(
+    [(-1, -1), (1, -1), (1, -1), (1, 1), (1, 1), (-1, 1), (-1, 1), (-1, -1)]
+)
 # readable on the black map, like the stage-position label
 MDA_WARNING_COLOR = QColor(255, 90, 90)
 _GL_OUT_OF_MEMORY = 0x0505
@@ -396,23 +403,21 @@ class StageExplorer(QWidget):
         self._stage_pos_marker: StagePositionMarker | None = None
         self._create_stage_pos_marker()
 
-        # MDA positions: one Markers visual holds them all (one buffer, one draw
-        # call), sized in screen pixels so a whole plate stays readable zoomed out.
-        # Expanded to points only while shown; see set_mda_positions. In the
-        # scene only while it has points to show: vispy's scene-bounds scan
-        # (camera.set_range) fails on an empty Markers, hidden or not.
+        # MDA positions, and the ones to highlight (e.g. selected in the table),
+        # above them. Expanded to points only while shown; see set_mda_positions.
         self._mda_positions: Iterable[useq.Position] | useq.WellPlatePlan = ()
         self._mda_positions_stale: bool = False
-        self._n_mda_points: int = 0
         self._n_oversized_grids: int = 0
-        # Created in the scene and detached at once: a Markers visual that never
-        # joined a scene made Qt segfault in a later canvas (seen in the test suite
-        # with pymmcore-nano).
+        self._half_img_shift = np.eye(4)
         scene = self._stage_viewer.view.scene
-        self._mda_pos_markers = Markers(scaling="fixed", parent=scene)
-        self._mda_pos_markers.parent = None
-        self._mda_pos_markers.set_gl_state(depth_test=False)
-        self._mda_pos_markers.order = 0  # above the tiles, below the stage marker
+        # above the tiles, below the stage marker
+        self._mda_marks = FovMarks(
+            scene, MDA_POSITION_COLOR, MDA_POSITION_SIZE_PX, order=0
+        )
+        self._mda_highlight = FovMarks(
+            scene, MDA_HIGHLIGHT_COLOR, MDA_HIGHLIGHT_SIZE_PX, order=0.5
+        )
+        scene.transform.changed.connect(self._update_mda_pos_style)
 
         # --- cached parameters for efficient affine calculations ---
         self._affine_state = AffineState(self._mmc)
@@ -618,6 +623,17 @@ class StageExplorer(QWidget):
         if self._show_mda_positions:
             self._refresh_mda_pos_markers()
 
+    def set_highlighted_mda_positions(
+        self, positions: Iterable[useq.Position] | None
+    ) -> None:
+        """Highlight these MDA positions on the map, e.g. those selected in the table.
+
+        Like `set_mda_positions`, a position's sub-sequence grid is expanded.
+        """
+        self._mda_highlight.set_xy(positions_to_xy(positions or ()).xy)
+        if self._show_mda_positions:
+            self._show_mda_marks(self._mda_highlight)
+
     def add_image(
         self, image: np.ndarray, stage_x_um: float, stage_y_um: float
     ) -> None:
@@ -628,7 +644,7 @@ class StageExplorer(QWidget):
 
     def zoom_to_fit(self, *, margin: float = 0.05) -> None:
         """Zoom to fit the images, the stage position marker and the MDA positions."""
-        markers = (self._stage_pos_marker, self._mda_pos_markers)
+        markers = (self._stage_pos_marker, *self._mda_marks.visuals)
         self._stage_viewer.zoom_to_fit(
             margin=margin,
             include=[m for m in markers if m is not None and m.parent is not None],
@@ -693,6 +709,8 @@ class StageExplorer(QWidget):
 
         if self._stage_pos_marker is not None:
             self._stage_pos_marker.set_rect_size(img_w, img_h)
+        if self._show_mda_positions:
+            self._refresh_mda_pos_markers()
 
     @Slot(bool)
     def _on_snap_action(self, checked: bool) -> None:
@@ -901,6 +919,7 @@ class StageExplorer(QWidget):
         """Refresh camera geometry after camera or pixel-calibration changes."""
         self._affine_state.refresh()
         self._on_roi_changed()
+        self._sync_stage_pos_marker()
 
     def _check_map_format(self) -> None:
         """Clear the map, if the user agrees, before it mixes pixel formats.
@@ -1051,7 +1070,8 @@ class StageExplorer(QWidget):
             if self._auto_zoom_to_fit:
                 self.zoom_to_fit()
         else:
-            self._mda_pos_markers.parent = None
+            for marks in (self._mda_marks, self._mda_highlight):
+                marks.attach(False)
             self._mda_warning_label.hide()
 
     def _refresh_mda_pos_markers(self) -> None:
@@ -1059,18 +1079,26 @@ class StageExplorer(QWidget):
         if self._mda_positions_stale:
             self._mda_positions_stale = False
             xy, self._n_oversized_grids = positions_to_xy(self._mda_positions)
-            self._n_mda_points = len(xy)
-            if self._n_mda_points:  # vispy can't take an empty array
-                self._mda_pos_markers.set_data(
-                    pos=xy,
-                    size=MDA_POSITION_SIZE_PX,
-                    face_color=MDA_POSITION_COLOR,
-                    edge_width=0,
-                    symbol="disc",
-                )
-        scene = self._stage_viewer.view.scene
-        self._mda_pos_markers.parent = scene if self._n_mda_points else None
+            self._mda_marks.set_xy(xy)
+        for marks in (self._mda_marks, self._mda_highlight):
+            self._show_mda_marks(marks)
+        self._update_mda_pos_style()
         self._update_mda_warning()
+
+    def _show_mda_marks(self, marks: FovMarks) -> None:
+        """Outline `marks` with the camera FOV (rotation and flips included)."""
+        half_size = -self._half_img_shift[:2, 3]  # camera pixels
+        edges = (_FOV_EDGES * half_size) @ self._affine_state.system_affine[:2, :2].T
+        marks.set_edges(edges)
+        marks.attach(True)
+
+    def _update_mda_pos_style(self, _event: object = None) -> None:
+        """Outline the MDA FOVs if big enough on screen, else dot them."""
+        world_per_px = self._stage_viewer._world_per_screen_px()
+        fov_px = min(self._fov_w_h()) / world_per_px if world_per_px else 0
+        outlined = fov_px >= MDA_OUTLINE_MIN_PX * self._stage_viewer.canvas.pixel_scale
+        for marks in (self._mda_marks, self._mda_highlight):
+            marks.set_outlined(outlined)
 
     def _update_mda_warning(self) -> None:
         """Say how many MDA grids are left off the map for having too many FOVs."""

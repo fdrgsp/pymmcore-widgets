@@ -3,7 +3,7 @@ from __future__ import annotations
 import numpy as np
 from vispy.color import Color
 from vispy.scene import Compound, MatrixTransform, Node
-from vispy.scene.visuals import Markers, Rectangle
+from vispy.scene.visuals import Line, Markers, Rectangle
 
 GREEN = "#33CC33"
 
@@ -73,3 +73,63 @@ class StagePositionMarker(Compound):
         self._rect.width = width
         self._rect.height = height
         self._rect.update()
+
+
+class FovMarks:
+    """Fields of view at stage XY, outlined or, when too small on screen, dotted.
+
+    One Line and one Markers visual hold them all (one buffer, one draw call
+    each). Dots are sized in screen pixels, so a whole plate stays readable
+    zoomed out. In the scene only while attached with points to show: vispy's
+    scene-bounds scan (camera.set_range) fails on an empty Markers, hidden or not.
+    """
+
+    def __init__(self, scene: Node, color: str, dot_size: float, order: float) -> None:
+        self.xy = np.empty((0, 2), dtype=np.float32)
+        self._scene = scene
+        self._color = color
+        self._dot_size = dot_size
+        # Created in the scene and detached at once: a Markers visual that never
+        # joined a scene made Qt segfault in a later canvas (seen in the test suite
+        # with pymmcore-nano).
+        self.dots = Markers(scaling="fixed", parent=scene)
+        self.outlines = Line(connect="segments", color=color, width=2, parent=scene)
+        self.outlines.visible = False  # see set_outlined
+        for visual in self.visuals:
+            visual.parent = None
+            visual.set_gl_state(depth_test=False)
+            visual.order = order
+
+    @property
+    def visuals(self) -> tuple[Markers, Line]:
+        return self.dots, self.outlines
+
+    def set_xy(self, xy: np.ndarray) -> None:
+        """Set the (N, 2) stage XY (µm) of the FOVs; call `set_edges` next."""
+        self.xy = xy
+        if len(xy):  # vispy can't take an empty array
+            self.dots.set_data(
+                pos=xy,
+                size=self._dot_size,
+                face_color=self._color,
+                edge_width=0,
+                symbol="disc",
+            )
+
+    def set_edges(self, edges: np.ndarray) -> None:
+        """Outline each FOV with `edges`: (8, 2) offsets, two per edge."""
+        if len(self.xy):
+            pos = self.xy[:, None] + edges.astype(np.float32)
+            self.outlines.set_data(pos=pos.reshape(-1, 2))
+
+    def attach(self, attached: bool) -> None:
+        """Add to the scene (if there are FOVs) or remove from it."""
+        parent = self._scene if attached and len(self.xy) else None
+        for visual in self.visuals:
+            visual.parent = parent
+
+    def set_outlined(self, outlined: bool) -> None:
+        """Draw the FOVs as outlines, or as dots."""
+        if self.outlines.visible != outlined:
+            self.outlines.visible = outlined
+            self.dots.visible = not outlined

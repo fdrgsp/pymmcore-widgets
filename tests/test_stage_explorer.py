@@ -1960,7 +1960,7 @@ def test_positions_to_xy_plate_matches_useq(points: useq.MultiPointPlan) -> None
 def test_stage_explorer_show_mda_positions(qtbot: QtBot) -> None:
     explorer = StageExplorer()
     qtbot.addWidget(explorer)
-    markers = explorer._mda_pos_markers
+    markers = explorer._mda_marks.dots
     scene = explorer._stage_viewer.view.scene
     action = explorer._toolbar.show_mda_positions_action
 
@@ -2035,12 +2035,12 @@ def test_stage_explorer_warns_about_oversized_grids(qtbot: QtBot) -> None:
     assert label.x() == label.MARGIN
     assert label.y() + label.height() + label.MARGIN == explorer._stage_viewer.height()
     # the other positions are still marked
-    assert explorer._mda_pos_markers.parent is explorer._stage_viewer.view.scene
+    assert explorer._mda_marks.dots.parent is explorer._stage_viewer.view.scene
 
     explorer.set_mda_positions([oversized, oversized])
     assert label.text().startswith("2 MDA grids have")
     # only the warning: no markers to attach
-    assert explorer._mda_pos_markers.parent is None
+    assert explorer._mda_marks.dots.parent is None
 
     # on a narrow map it moves above the stage-position label, not over it
     coords = explorer._stage_pos_label
@@ -2069,14 +2069,105 @@ def test_stage_explorer_mda_positions_survive_clear(qtbot: QtBot) -> None:
     explorer.show_mda_positions = True
     explorer.add_image(IMG, 0, 0)
     explorer._toolbar.clear_action.trigger()
-    assert explorer._mda_pos_markers.parent is explorer._stage_viewer.view.scene
+    assert explorer._mda_marks.dots.parent is explorer._stage_viewer.view.scene
+
+
+def test_stage_marker_follows_a_new_pixel_affine(
+    qtbot: QtBot, global_mmcore: CMMCorePlus
+) -> None:
+    """A new calibration turns the marker without waiting for the stage to move."""
+    explorer = StageExplorer()
+    qtbot.addWidget(explorer)
+    marker = explorer._stage_pos_marker
+    assert marker is not None
+    preset = global_mmcore.getCurrentPixelSizeConfig()
+    global_mmcore.setPixelSizeUm(preset, 0.5)
+    global_mmcore.setPixelSizeAffine(preset, [0.0, -0.5, 0.0, 0.5, 0.0, 0.0])
+    # (vispy matrices are transposed)
+    rotated = [[0.0, 0.5], [-0.5, 0.0]]
+    qtbot.waitUntil(lambda: np.allclose(marker.transform.matrix[:2, :2], rotated))
 
 
 def test_stage_marker_draws_above_mda_positions(qtbot: QtBot) -> None:
     explorer = StageExplorer()
     qtbot.addWidget(explorer)
     assert explorer._stage_pos_marker is not None
-    assert explorer._stage_pos_marker.order > explorer._mda_pos_markers.order
+    assert explorer._stage_pos_marker.order > explorer._mda_marks.dots.order
+
+
+def test_mda_positions_outline_the_camera_fov(
+    qtbot: QtBot, global_mmcore: CMMCorePlus
+) -> None:
+    """Each MDA FOV is outlined with the camera ROI and the pixel affine."""
+    preset = global_mmcore.getCurrentPixelSizeConfig()
+    global_mmcore.setPixelSizeUm(preset, 0.5)
+    global_mmcore.setPixelSizeAffine(preset, [0.0, -0.5, 0.0, 0.5, 0.0, 0.0])
+    global_mmcore.setROI(0, 0, 40, 20)
+    explorer = StageExplorer()
+    qtbot.addWidget(explorer)
+    explorer.set_mda_positions([useq.Position(x=100, y=200)])
+    outlines = explorer._mda_marks.outlines
+    assert outlines.parent is explorer._stage_viewer.view.scene
+
+    # 40x20 px at 0.5 µm/px, turned 90°: 10 µm wide, 20 µm tall, as 4 segments
+    assert len(outlines.pos) == 8
+    np.testing.assert_allclose(
+        np.unique(outlines.pos, axis=0), [(95, 190), (95, 210), (105, 190), (105, 210)]
+    )
+
+    global_mmcore.setROI(0, 0, 20, 20)
+    qtbot.waitUntil(lambda: np.ptp(outlines.pos[:, 1]) == 10)
+
+    explorer.show_mda_positions = False
+    assert outlines.parent is None
+
+
+def test_mda_positions_are_dots_when_too_small_to_outline(qtbot: QtBot) -> None:
+    explorer = StageExplorer()
+    qtbot.addWidget(explorer)
+    explorer.resize(600, 400)
+    explorer.show()
+    qtbot.waitExposed(explorer)
+    explorer.set_mda_positions([useq.Position(x=0, y=0)])
+    explorer.set_highlighted_mda_positions([useq.Position(x=0, y=0)])
+    marks, highlight = explorer._mda_marks, explorer._mda_highlight
+    fov = min(explorer._fov_w_h())
+    camera = explorer._stage_viewer.view.camera
+
+    camera.set_range(x=(-fov, fov), y=(-fov, fov))
+    for m in (marks, highlight):
+        assert m.outlines.visible and not m.dots.visible
+
+    camera.set_range(x=(-1000 * fov, 1000 * fov), y=(-1000 * fov, 1000 * fov))
+    for m in (marks, highlight):
+        assert m.dots.visible and not m.outlines.visible
+
+
+def test_highlighted_mda_positions(qtbot: QtBot) -> None:
+    """Highlighted positions (e.g. selected in the table) are marked again above."""
+    explorer = StageExplorer()
+    qtbot.addWidget(explorer)
+    scene = explorer._stage_viewer.view.scene
+    grid = useq.GridRowsColumns(rows=1, columns=2, fov_width=10, fov_height=10)
+    gridded = useq.Position(x=500, y=0, sequence=useq.MDASequence(grid_plan=grid))
+    explorer.set_mda_positions([useq.Position(x=0, y=0), gridded])
+    dots = explorer._mda_highlight.dots
+    assert dots.parent is None
+
+    explorer.set_highlighted_mda_positions([gridded])
+    assert dots.parent is scene
+    np.testing.assert_allclose(dots._data["a_position"][:, :2], [(495, 0), (505, 0)])
+    assert explorer._mda_marks.dots.order < dots.order
+    assert explorer._stage_pos_marker is not None
+    assert dots.order < explorer._stage_pos_marker.order
+
+    explorer.show_mda_positions = False
+    assert dots.parent is None
+    explorer.show_mda_positions = True
+    assert dots.parent is scene
+
+    explorer.set_highlighted_mda_positions(None)
+    assert dots.parent is None
 
 
 def test_mda_positions_follow_the_mda_table(qtbot: QtBot) -> None:
@@ -2089,7 +2180,7 @@ def test_mda_positions_follow_the_mda_table(qtbot: QtBot) -> None:
     qtbot.addWidget(table)
     table.valueChanged.connect(lambda: explorer.set_mda_positions(table.value()))
     explorer.show_mda_positions = True
-    markers = explorer._mda_pos_markers
+    markers = explorer._mda_marks.dots
 
     def shown() -> list[list[float]]:
         if markers.parent is None:
