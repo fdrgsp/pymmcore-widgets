@@ -1,0 +1,390 @@
+"""Pane with the settings of the selected device."""
+
+from __future__ import annotations
+
+from contextlib import suppress
+from typing import TYPE_CHECKING
+
+from pymmcore_plus import DeviceType, FocusDirection, Keyword, PropertyType
+from qtpy.QtCore import QEvent, Qt, Signal
+from qtpy.QtWidgets import (
+    QComboBox,
+    QDoubleSpinBox,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QLayout,
+    QLineEdit,
+    QPushButton,
+    QScrollArea,
+    QSpinBox,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from pymmcore_widgets._util import use_combo_row_height
+
+from ._panes import PaneTitle, set_button_icon
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+
+    from pymmcore_plus.model import AvailableDevice, Device, Property
+
+# the direction is that of positive stage motion
+FOCUS_DIRECTIONS: dict[FocusDirection, str] = {
+    FocusDirection.Unknown: "Unknown",
+    FocusDirection.TowardSample: "Positive Toward Sample",
+    FocusDirection.AwayFromSample: "Positive Away From Sample",
+}
+
+
+def _editor_for(prop: Property, on_change: Callable[[str], None]) -> QWidget:
+    """Build the most appropriate editor widget for `prop`."""
+    if prop.is_read_only:
+        ro = QLineEdit(str(prop.value))
+        ro.setReadOnly(True)
+        ro.setEnabled(False)
+        return ro
+
+    if prop.allowed_values:
+        combo = QComboBox()
+        combo.addItems([str(v) for v in prop.allowed_values])
+        combo.setCurrentText(str(prop.value))
+        combo.currentTextChanged.connect(on_change)
+        return combo
+
+    if prop.has_limits and prop.property_type is PropertyType.Integer:
+        spin = QSpinBox()
+        spin.setRange(int(prop.lower_limit), int(prop.upper_limit))
+        with suppress(TypeError, ValueError):
+            spin.setValue(int(float(prop.value)))
+        spin.valueChanged.connect(lambda v: on_change(str(v)))
+        return spin
+
+    if prop.has_limits and prop.property_type is PropertyType.Float:
+        dspin = QDoubleSpinBox()
+        dspin.setRange(prop.lower_limit, prop.upper_limit)
+        dspin.setDecimals(3)
+        with suppress(TypeError, ValueError):
+            dspin.setValue(float(prop.value))
+        dspin.valueChanged.connect(lambda v: on_change(str(v)))
+        return dspin
+
+    line = QLineEdit(str(prop.value))
+    line.editingFinished.connect(lambda: on_change(line.text()))
+    return line
+
+
+class DeviceSetupPane(QWidget):
+    """Settings of the selected device.
+
+    For a device about to be added: its label, then its pre-init properties. For
+    an installed one: the same settings, plus those saved with the configuration.
+    """
+
+    addRequested = Signal(str)  # label typed by the user
+    addConfirmed = Signal()  # pre-init configured, finish adding
+    addCancelled = Signal()
+    peripheralsRequested = Signal(object)  # installed hub
+    propertyChanged = Signal(object, str)  # (Property, new value)
+    delayChanged = Signal(object, float)  # (Device, delay in ms)
+    renameRequested = Signal(object, str)  # (Device, new label)
+    stateLabelChanged = Signal(object, int, str)  # (Device, state, new label)
+    focusDirectionChanged = Signal(object, object)  # (Device, FocusDirection)
+    portSelected = Signal(str, str)  # (serial adapter name, library)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._add_btn: QPushButton | None = None
+
+        self._title = PaneTitle("Device Setup")
+
+        self._body = QWidget()
+        self._body_layout = QVBoxLayout(self._body)
+        self._body_layout.setContentsMargins(0, 0, 0, 0)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setWidget(self._body)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self._title)
+        layout.addWidget(scroll, 1)
+
+        self.show_empty()
+
+    # ── states ────────────────────────────────────────────────────
+
+    def show_empty(self) -> None:
+        """Nothing selected."""
+        self._reset("Device Setup")
+        hint = QLabel("Select a device to view its settings.")
+        hint.setWordWrap(True)
+        hint.setEnabled(False)
+        self._body_layout.addWidget(hint)
+        self._body_layout.addStretch()
+
+    def show_available(self, dev: AvailableDevice, suggested_label: str) -> None:
+        """An available device is selected: offer to add it."""
+        self._reset(dev.adapter_name)
+        self._add_info(dev)
+        self._add_description(dev.description)
+
+        label_edit = QLineEdit(suggested_label)
+        self._add_form().addRow("Label:", label_edit)
+
+        def _emit_add() -> None:
+            self.addRequested.emit(label_edit.text())
+
+        label_edit.returnPressed.connect(_emit_add)
+        self._body_layout.addStretch()
+        self._add_button("Add Device", _emit_add)
+
+    def show_pending(
+        self,
+        dev: Device,
+        serial_devices: Sequence[Device] = (),
+        port_device: Device | None = None,
+    ) -> None:
+        """Device loaded but not yet initialized: configure its pre-init properties.
+
+        If the device declares a "Port" property, `serial_devices` populates the
+        port chooser and `port_device` (once loaded) contributes its own serial
+        settings.
+        """
+        self._reset(dev.name)
+        self._add_info(dev)
+        self._add_section("Setup properties")
+        self._add_properties(
+            [p for p in dev.properties if p.is_pre_init], serial_devices
+        )
+        self._add_port_properties(port_device)
+
+        row = QHBoxLayout()
+        cancel = QPushButton("Cancel")
+        cancel.clicked.connect(self.addCancelled.emit)
+        confirm = QPushButton("Finish")
+        confirm.setProperty("variant", "primary")
+        confirm.clicked.connect(self.addConfirmed.emit)
+        row.addStretch()
+        row.addWidget(cancel)
+        row.addWidget(confirm)
+
+        self._body_layout.addStretch()
+        self._body_layout.addLayout(row)
+
+    def show_installed(self, dev: Device, port_device: Device | None = None) -> None:
+        """An installed device is selected: show the settings it is set up with.
+
+        Those are not the runtime properties shown by a property browser.
+        """
+        self._reset(dev.name)
+        self._add_info(dev)
+        self._add_description(dev.description)
+
+        label_edit = QLineEdit(dev.name)
+
+        def _commit_rename() -> None:
+            if (new := label_edit.text().strip()) and new != dev.name:
+                self.renameRequested.emit(dev, new)
+
+        label_edit.editingFinished.connect(_commit_rename)
+        self._add_form().addRow("Label:", label_edit)
+
+        if setup_props := [p for p in dev.properties if p.is_pre_init]:
+            self._add_section("Setup properties")
+            self._add_properties(setup_props)
+        else:
+            none_lbl = QLabel("No setup properties required.")
+            none_lbl.setEnabled(False)
+            self._body_layout.addWidget(none_lbl)
+
+        # positions that can be given names, e.g. "10X" and "20X" for a turret
+        if dev.device_type == DeviceType.StateDevice and dev.labels:
+            self._add_section("State Labels")
+            self._add_state_labels(dev)
+
+        if dev.device_type == DeviceType.StageDevice:
+            self._add_section("Focus")
+            self._add_focus_direction(dev)
+
+        self._add_port_properties(port_device)
+
+        if dev.uses_delay:
+            self._add_section("Timing")
+            delay = QDoubleSpinBox()
+            delay.setRange(0.0, 100_000.0)
+            delay.setDecimals(1)
+            delay.setSuffix(" ms")
+            delay.setValue(dev.delay_ms)
+            delay.valueChanged.connect(lambda v: self.delayChanged.emit(dev, v))
+            self._add_form().addRow("Delay:", delay)
+
+        self._body_layout.addStretch()
+        if dev.device_type is DeviceType.Hub:
+            self._add_button(
+                "Peripherals…", lambda: self.peripheralsRequested.emit(dev)
+            )
+
+    # ── building blocks ───────────────────────────────────────────
+
+    def _reset(self, title: str) -> None:
+        """Clear the body and set the pane title."""
+        self._title.setText(title)
+        _clear_layout(self._body_layout)
+        self._add_btn = None
+
+    def _add_button(self, text: str, callback: Callable[[], None]) -> None:
+        self._add_btn = QPushButton(text)
+        self._add_btn.setProperty("variant", "primary")
+        self._add_btn.clicked.connect(callback)
+        self._body_layout.addWidget(self._add_btn)
+        self._update_icon()
+
+    def _update_icon(self) -> None:
+        if (button := self._add_btn) is not None:
+            icon = "material-symbols:add-link-rounded"
+            set_button_icon(button, icon, self.palette())
+
+    def changeEvent(self, a0: QEvent | None) -> None:
+        super().changeEvent(a0)
+        if a0 is not None and a0.type() in (
+            QEvent.Type.PaletteChange,
+            QEvent.Type.StyleChange,
+        ):
+            self._update_icon()
+
+    def _add_form(self) -> QFormLayout:
+        form = QFormLayout()
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        self._body_layout.addLayout(form)
+        return form
+
+    def _add_section(self, title: str) -> None:
+        """Add a sub-heading separating groups of settings."""
+        self._body_layout.addWidget(QLabel(title))
+
+    def _add_info(self, dev: Device) -> None:
+        rows = [
+            ("Module:", dev.library),
+            ("Adapter:", dev.adapter_name),
+            ("Type:", dev.device_type.name),
+        ]
+        if dev.parent_label:
+            rows.append(("Hub:", dev.parent_label))
+        form = self._add_form()
+        for name, value in rows:
+            val = QLabel(value)
+            val.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            form.addRow(name, val)
+
+    def _add_description(self, description: str) -> None:
+        if not description:
+            return
+        desc = QLabel(description)
+        desc.setWordWrap(True)
+        desc.setEnabled(False)
+        self._body_layout.addWidget(desc)
+
+    def _add_state_labels(self, dev: Device) -> None:
+        """Editable State/Label table for a state device."""
+        table = QTableWidget(len(dev.labels), 2)
+        table.setHorizontalHeaderLabels(["State", "Label"])
+        if (hdr := table.horizontalHeader()) is not None:
+            hdr.setStretchLastSection(True)
+        if (vh := table.verticalHeader()) is not None:
+            vh.setVisible(False)
+        use_combo_row_height(table)
+        table.setEditTriggers(
+            QTableWidget.EditTrigger.DoubleClicked
+            | QTableWidget.EditTrigger.EditKeyPressed
+        )
+
+        for state, label in enumerate(dev.labels):
+            state_item = QTableWidgetItem(str(state))
+            state_item.setFlags(state_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            table.setItem(state, 0, state_item)
+            table.setItem(state, 1, QTableWidgetItem(label))
+
+        def _on_item_changed(item: QTableWidgetItem) -> None:
+            if item.column() == 1:
+                self.stateLabelChanged.emit(dev, item.row(), item.text())
+
+        table.itemChanged.connect(_on_item_changed)
+        # fill the height, which the stretch at the end would otherwise take
+        self._body_layout.addWidget(table, 1)
+
+    def _add_focus_direction(self, dev: Device) -> None:
+        """Focus direction chooser for a stage device."""
+        combo = QComboBox()
+        for direction, text in FOCUS_DIRECTIONS.items():
+            combo.addItem(text, int(direction))
+        combo.setCurrentIndex(max(combo.findData(int(dev.focus_direction)), 0))
+        combo.currentIndexChanged.connect(
+            lambda _: self.focusDirectionChanged.emit(
+                dev, FocusDirection(combo.currentData())
+            )
+        )
+        self._add_form().addRow("Focus Direction:", combo)
+
+    def _add_properties(
+        self, props: Sequence[Property], serial_devices: Sequence[Device] = ()
+    ) -> None:
+        form = self._add_form()
+        for prop in props:
+            editor: QWidget
+            if prop.name == Keyword.Port and serial_devices:
+                editor = self._port_chooser(prop, serial_devices)
+            else:
+
+                def _on_change(value: str, p: Property = prop) -> None:
+                    self.propertyChanged.emit(p, value)
+
+                editor = _editor_for(prop, _on_change)
+            form.addRow(f"{prop.name}:", editor)
+
+    def _add_port_properties(self, port: Device | None) -> None:
+        """Add the settings of the serial `port` a device is connected to, if any."""
+        if port is not None:
+            self._add_section(f"Serial port — {port.name}")
+            self._add_properties([p for p in port.properties if not p.is_read_only])
+
+    def _port_chooser(
+        self, prop: Property, serial_devices: Sequence[Device]
+    ) -> QComboBox:
+        """Combo of available serial devices.
+
+        MMCore only offers *loaded* serial devices as allowed values for "Port",
+        so the choices come from the model's available devices instead.
+        """
+        combo = QComboBox()
+        combo.addItem("", "")
+        for dev in serial_devices:
+            combo.addItem(dev.adapter_name, dev.library)
+        if prop.value:
+            combo.setCurrentText(str(prop.value))
+        combo.currentIndexChanged.connect(
+            lambda _: self.portSelected.emit(
+                combo.currentText(), combo.currentData() or ""
+            )
+        )
+        return combo
+
+
+def _clear_layout(layout: QLayout) -> None:
+    """Remove and delete every item in `layout`, recursing into sub-layouts."""
+    # not until `takeAt` returns None: QFormLayout warns about a missing index
+    while layout.count():
+        if (item := layout.takeAt(0)) is None:  # pragma: no cover
+            break
+        if w := item.widget():
+            w.deleteLater()
+        elif child := item.layout():
+            _clear_layout(child)
+            child.deleteLater()
