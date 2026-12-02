@@ -228,7 +228,7 @@ def test_spacing_follows_the_style(wdg: HardwareConfigWidget) -> None:
     style.setParent(wdg)
     wdg.setStyle(style)
     assert wdg._buttons.layout().spacing() == 17
-    assert wdg.layout().contentsMargins().top() == 17
+    assert wdg._buttons.layout().contentsMargins().top() == 17
     assert wdg._splitter.handleWidth() == wdg._details.handleWidth() == 35
 
 
@@ -938,6 +938,10 @@ def test_new_config(wdg: HardwareConfigWidget, global_mmcore: CMMCorePlus) -> No
     # others get to know once, and this widget doesn't answer its own reset
     loaded.assert_called_once()
     reload.assert_not_called()
+
+    # the core may report it later, too
+    global_mmcore.events.systemConfigurationLoaded.emit()
+    assert wdg.model.config_file == ""
 
 
 def test_reset_config_before_scan(
