@@ -4,7 +4,8 @@ from typing import TYPE_CHECKING
 
 import useq
 from qtpy.QtCore import QPoint, Qt
-from qtpy.QtWidgets import QWidget
+from qtpy.QtGui import QColor, QPainter, QPaintEvent
+from qtpy.QtWidgets import QVBoxLayout, QWidget
 
 from pymmcore_widgets import CollapsibleMDAWidget, MDAWidget
 from pymmcore_widgets.mda import CollapsibleCoreMDATabs, SectionMetrics
@@ -309,6 +310,29 @@ def test_collapsible_section_metrics(qtbot: QtBot) -> None:
     for section in wdg.tabs.sections:
         assert section._header.minimumHeight() == 44
         assert section._disclosure.width() == 30
+
+
+def test_collapsible_sections_show_the_parent_background(qtbot: QtBot) -> None:
+    color = QColor("#123456")
+
+    class Parent(QWidget):
+        def paintEvent(self, a0: QPaintEvent | None) -> None:
+            QPainter(self).fillRect(self.rect(), color)
+
+    parent = Parent()
+    qtbot.addWidget(parent)
+    wdg = CollapsibleMDAWidget()
+    QVBoxLayout(parent).addWidget(wdg)
+    parent.resize(600, 1000)
+    parent.show()
+    qtbot.waitExposed(parent)
+
+    # below the last section
+    scroll = wdg.tabs._scroll
+    point = scroll.mapTo(parent, QPoint(scroll.width() // 2, scroll.height() - 5))
+    image = parent.grab().toImage()
+    point *= image.devicePixelRatio()
+    assert image.pixelColor(point).name() == color.name()
 
 
 def test_collapsible_sections_have_card_frame(qtbot: QtBot) -> None:

@@ -380,6 +380,10 @@ class CollapsibleCoreMDATabs(CoreMDATabs):
         self._scroll.setWidgetResizable(True)
         self._scroll.setFrameShape(QFrame.Shape.NoFrame)
         self._scroll.setWidget(self._content)
+        # show the parent's background, as the rest of the MDA widget does
+        self._content.setAutoFillBackground(False)
+        if (viewport := self._scroll.viewport()) is not None:
+            viewport.setAutoFillBackground(False)
         QTabWidget.addTab(self, self._scroll, "")
         if tab_bar := self.tabBar():
             tab_bar.hide()
