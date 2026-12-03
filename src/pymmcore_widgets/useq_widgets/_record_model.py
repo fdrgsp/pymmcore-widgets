@@ -287,8 +287,9 @@ class ColumnDelegate(QStyledItemDelegate):
         would widen the column, leaving the button short of the cell.
         """
         header = self._view.horizontalHeader()
-        hint = header.sectionSizeHint(self._view.indexOf(column))
-        return max(self._view.buttonWidth(), hint, header.minimumSectionSize())
+        hint: int = header.sectionSizeHint(self._view.indexOf(column))
+        minimum: int = header.minimumSectionSize()
+        return max(self._view.buttonWidth(), hint, minimum)
 
     def buttons(self, index: QModelIndex, rect: QRect) -> list[Button]:
         """Return the buttons painted in the cell at `index`, which covers `rect`."""
