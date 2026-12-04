@@ -214,7 +214,6 @@ class HardwareConfigWidget(QWidget):
 
         self._available.deviceSelected.connect(self._on_available_selected)
         self._installed.deviceSelected.connect(self._on_installed_selected)
-        self._installed.removeRequested.connect(self._on_remove_requested)
         self._roles.roleChanged.connect(self._on_role_changed)
         self._setup.addRequested.connect(self._begin_add)
         self._setup.addConfirmed.connect(self._finish_add)
@@ -227,6 +226,7 @@ class HardwareConfigWidget(QWidget):
         self._setup.focusDirectionChanged.connect(self._on_focus_direction_changed)
         self._setup.portSelected.connect(self._on_port_selected)
         self._setup.initializeRequested.connect(self._retry_device)
+        self._setup.removeRequested.connect(self._on_remove_requested)
 
         self._core.events.systemConfigurationLoaded.connect(
             self._on_system_config_loaded
@@ -670,7 +670,8 @@ class HardwareConfigWidget(QWidget):
                 # of a stage, pymmcore-plus has something else there
                 dev.labels if dev.device_type is DeviceType.State else (),
             )
-            for dev in self._model.devices
+            # by label: a device removed and added again goes to the end
+            for dev in sorted(self._model.devices, key=lambda d: d.name)
         ]
         return devices, self._default_roles.copy(), preset_settings(self._core)
 
